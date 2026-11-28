@@ -1,5 +1,6 @@
 /** @import { ResolvedSite, SiteProvider } from '../site.js' */
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 
 /**
@@ -111,4 +112,45 @@ export class MountedProvider {
 		const target = path.resolve(path.dirname(filePath), decodeURI(href))
 		return this.slugs.get(target) ?? null
 	}
+}
+
+/**
+ * Silences Vite, for `build` and `serve`, which take no `logLevel`.
+ * @type {import('vite').Plugin}
+ */
+export const quiet = { name: 'quiet', config: () => ({ logLevel: 'silent' }) }
+
+/**
+ * Every file and folder under `dir`, relative and sorted.
+ * @param {string} dir
+ */
+export async function listFiles(dir) {
+	return (await fs.readdir(dir, { recursive: true })).sort()
+}
+
+/** An island component, for `_components.tsx`. */
+export const counterComponent = `'use client'
+import { useState } from 'react'
+
+export function Counter({ start }: { start: number }) {
+	const [count, setCount] = useState(start)
+	return <button onClick={() => setCount(count + 1)}>{count}</button>
+}
+`
+
+/**
+ * Content and a project root in a fresh temporary folder, apart from each
+ * other and from any `node_modules`, as `.org` files on their own are.
+ * @param {Record<string, string | Buffer>} files - Content by relative path
+ */
+export async function writeZeroDepFixture(files) {
+	const base = await fs.mkdtemp(path.join(os.tmpdir(), 'orga-build-'))
+	const content = path.join(base, 'content')
+	const project = path.join(base, 'project')
+	await fs.mkdir(content)
+	await fs.mkdir(project)
+	for (const [file, data] of Object.entries(files)) {
+		await fs.writeFile(path.join(content, file), data)
+	}
+	return { base, content, project }
 }

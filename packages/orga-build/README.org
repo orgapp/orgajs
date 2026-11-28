@@ -160,6 +160,8 @@ export default {
 | =rehypePlugins=  | =PluggableList=     | =[]=      | Extra rehype plugins appended to orga-build defaults            |
 | =assetKeywords=  | =string[]=          | =[]=      | Org keywords holding local file paths, imported as assets       |
 | =vitePlugins=    | =PluginOption[]=    | =[]=      | Additional Vite plugins                                         |
+| =cacheDir=       | =string=            | none    | Folder for Vite's cache and the server bundle, instead of =node_modules= |
+| =publicDir=      | =string=            | ='public'= | Folder of files copied to the site as-is (Vite's =publicDir=)      |
 
 ** Syntax Highlighting Example
 

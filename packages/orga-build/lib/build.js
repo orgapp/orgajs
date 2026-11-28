@@ -21,7 +21,11 @@ export async function build(
 		vitePlugins = [],
 		exclude = [],
 		assetKeywords = [],
-		site
+		site,
+		provider,
+		htmlPath,
+		cacheDir,
+		publicDir
 	},
 	projectRoot = process.cwd()
 ) {
@@ -34,7 +38,11 @@ export async function build(
 		vitePlugins,
 		exclude,
 		assetKeywords,
-		site
+		site,
+		provider,
+		htmlPath,
+		cacheDir,
+		publicDir
 	})
 
 	const builder = await createBuilder({ root: projectRoot, plugins })

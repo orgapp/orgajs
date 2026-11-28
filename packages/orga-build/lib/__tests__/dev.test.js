@@ -1,11 +1,20 @@
 import assert from 'node:assert'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { orgaBuildPlugin } from '../plugin.js'
-import { MountedProvider, writeIslandFixture } from './fixtures.js'
+import { serve } from '../serve.js'
+import {
+	counterComponent,
+	listFiles,
+	MountedProvider,
+	quiet,
+	writeIslandFixture,
+	writeZeroDepFixture
+} from './fixtures.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -342,28 +351,135 @@ export default function List() {
 			await site.close()
 		}
 	})
+
+	test('serves and watches content outside the Vite root', async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), 'orga-build-'))
+		const site = await startSite(
+			'fixtures-dev-external',
+			5188,
+			{
+				'index.org': '#+title: Home\n\nfirst\n\n[[./pic.png]]\n',
+				'pic.png': 'png',
+				'clip.mp4': 'mp4',
+				'list.tsx': `import { getPages } from 'orga-build:content'
+export default function List() {
+	return <ul>{getPages().map((p) => <li key={p.slug}>{String(p.data.title)}</li>)}</ul>
+}
+`
+			},
+			{ root }
+		)
+		try {
+			const { html } = await site.get()
+			assert.ok(html.includes('first'), html)
+			// Vite names files by their real path (`/var` is a symlink on macOS).
+			const fsUrl = `/@fs${await fs.realpath(root)}`
+			const src = html.match(/<img src="([^"]+)"/)?.[1] ?? ''
+			assert.equal(src, `${fsUrl}/pic.png`)
+			const media = await fetch(new URL(src, site.url))
+			assert.equal(media.status, 200, src)
+			assert.equal(await media.text(), 'png')
+			// Vite serves files that modules import; other co-located files
+			// need `server.fs.allow`.
+			const other = await fetch(new URL(`${fsUrl}/clip.mp4`, site.url))
+			assert.equal(other.status, 200)
+
+			await site.write('index.org', '#+title: Home\n\nsecond\n')
+			await site.until('', (html) => html.includes('second'))
+
+			await site.write('new.org', '#+title: New\n\nfresh page\n')
+			await site.until('new', (html) => html.includes('fresh page'))
+			await site.until('list', (html) => html.includes('<li>New</li>'))
+
+			await site.remove('new.org')
+			await site.until('new', (_, status) => status === 404)
+			await site.until('list', (html) => !html.includes('<li>New</li>'))
+		} finally {
+			await site.close()
+		}
+	})
+
+	test('serves content with no React installed, writing nothing into it', async () => {
+		const { base, content, project } = await writeZeroDepFixture({
+			'index.org': '#+jsx: <b>{1 + 1}</b>\n\n#+jsx: <Counter start={1} />\n',
+			'_components.tsx': counterComponent
+		})
+		const server = await serve(
+			{
+				root: content,
+				outDir: path.join(base, 'out'),
+				cacheDir: path.join(base, 'cache'),
+				vitePlugins: [quiet],
+				containerClass: []
+			},
+			5189,
+			project
+		)
+		try {
+			const url = new URL(server.resolvedUrls?.local[0] ?? '')
+			const get = async (/** @type {string} */ page) => {
+				const response = await fetch(new URL(page, url), {
+					headers: { accept: 'text/html' }
+				})
+				return { status: response.status, html: await response.text() }
+			}
+			const home = await get('')
+			assert.equal(home.status, 200, home.html)
+			assert.ok(home.html.includes('<b>2</b>'), home.html)
+			// The browser loads the island and the React it imports.
+			const island = home.html.match(/<orga-island [^>]*src="([^"]+)"/)?.[1]
+			const module = await fetch(new URL(island ?? '', url))
+			assert.equal(module.status, 200, island)
+			const imports = [...(await module.text()).matchAll(/from "(\/[^"]+)"/g)]
+			assert.ok(imports.some(([, id]) => id.includes('react')))
+			for (const [, id] of imports) {
+				assert.equal((await fetch(new URL(id, url))).status, 200, id)
+			}
+
+			await fs.writeFile(path.join(content, 'new.org'), 'fresh page\n')
+			let page = await get('new')
+			for (let i = 0; i < 50 && !page.html.includes('fresh page'); i++) {
+				await new Promise((resolve) => setTimeout(resolve, 100))
+				page = await get('new')
+			}
+			assert.ok(page.html.includes('fresh page'), page.html)
+
+			assert.deepEqual(await listFiles(content), [
+				'_components.tsx',
+				'index.org',
+				'new.org'
+			])
+			assert.deepEqual(await listFiles(project), [])
+		} finally {
+			await server.close()
+			await fs.rm(base, { recursive: true, force: true })
+		}
+	})
 })
 
 /**
- * Starts a dev server on a fresh fixture directory.
+ * Starts a dev server on a fresh fixture directory, the Vite root and, unless
+ * `options.root` names another, the content root.
  * @param {string} name
  * @param {number} port
- * @param {Record<string, string>} initial - file contents by relative path
- * @param {Omit<import('../plugin.js').OrgaBuildPluginOptions, 'root'>} [options]
+ * @param {Record<string, string>} initial - content file contents by relative path
+ * @param {Partial<import('../plugin.js').OrgaBuildPluginOptions>} [options]
  */
 async function startSite(name, port, initial, options) {
 	const dir = path.join(__dirname, name)
+	const root = options?.root ?? dir
 	await fs.rm(dir, { recursive: true, force: true })
 	await fs.mkdir(dir, { recursive: true })
+	await fs.mkdir(root, { recursive: true })
 	for (const [file, content] of Object.entries(initial)) {
-		await fs.writeFile(path.join(dir, file), content)
+		await fs.writeFile(path.join(root, file), content)
 	}
 	const server = await createServer({
 		root: dir,
 		configFile: false,
 		logLevel: 'silent',
 		server: { port },
-		plugins: orgaBuildPlugin({ ...options, root: dir })
+		plugins: orgaBuildPlugin({ ...options, root })
 	})
 	await server.listen()
 	const pageUrl = new URL(server.resolvedUrls?.local[0] ?? '')
@@ -376,13 +492,14 @@ async function startSite(name, port, initial, options) {
 	}
 
 	return {
+		url: pageUrl,
 		get,
 		/** @param {string} file @param {string} content */
-		write: (file, content) => fs.writeFile(path.join(dir, file), content),
+		write: (file, content) => fs.writeFile(path.join(root, file), content),
 		/** @param {string} file */
-		remove: (file) => fs.rm(path.join(dir, file)),
+		remove: (file) => fs.rm(path.join(root, file)),
 		/** @param {string} from @param {string} to */
-		rename: (from, to) => fs.rename(path.join(dir, from), path.join(dir, to)),
+		rename: (from, to) => fs.rename(path.join(root, from), path.join(root, to)),
 		/**
 		 * Polls `url` until `check` passes, as a browser would after reloading.
 		 * @param {string} url
@@ -400,6 +517,7 @@ async function startSite(name, port, initial, options) {
 		async close() {
 			await server.close()
 			await fs.rm(dir, { recursive: true, force: true })
+			await fs.rm(root, { recursive: true, force: true })
 		}
 	}
 }

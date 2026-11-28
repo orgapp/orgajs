@@ -7,7 +7,13 @@ import { createBuilder } from 'vite'
 import { build } from '../build.js'
 import { renderPageHtml } from '../html.js'
 import { orgaBuildPlugin } from '../plugin.js'
-import { writeIslandFixture } from './fixtures.js'
+import {
+	counterComponent,
+	listFiles,
+	quiet,
+	writeIslandFixture,
+	writeZeroDepFixture
+} from './fixtures.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const fixtureDir = path.join(__dirname, 'fixtures')
@@ -912,6 +918,43 @@ export function GET() {
 			}
 		} finally {
 			await fs.rm(dir, { recursive: true, force: true })
+		}
+	})
+
+	test('builds content with no React installed, writing nothing into it', async () => {
+		const { base, content, project } = await writeZeroDepFixture({
+			'index.org':
+				'#+jsx: <b>{1 + 1}</b>\n\n#+jsx: <Counter start={1} />\n\n[[./pic.png]]\n',
+			'_components.tsx': counterComponent,
+			// Larger than Vite's inline limit, so it is emitted as a file.
+			'pic.png': Buffer.alloc(8192, 1)
+		})
+		const out = path.join(base, 'out')
+		try {
+			await build(
+				{
+					root: content,
+					outDir: out,
+					cacheDir: path.join(base, 'cache'),
+					vitePlugins: [quiet],
+					containerClass: []
+				},
+				project
+			)
+			const html = await fs.readFile(path.join(out, 'index.html'), 'utf-8')
+			assert.ok(html.includes('<b>2</b>'), html)
+			const src = html.match(/<img src="([^"]+)"/)?.[1] ?? ''
+			await fs.access(path.join(out, src))
+			const island = html.match(/<orga-island [^>]*src="([^"]+)"/)?.[1] ?? ''
+			await fs.access(path.join(out, island))
+			assert.deepEqual(await listFiles(content), [
+				'_components.tsx',
+				'index.org',
+				'pic.png'
+			])
+			assert.deepEqual(await listFiles(project), [])
+		} finally {
+			await fs.rm(base, { recursive: true, force: true })
 		}
 	})
 })

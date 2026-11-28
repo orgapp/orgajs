@@ -13,6 +13,16 @@ const contentModuleIdResolved = `\0${contentModuleId}`
 const endpointModulePrefix = `${endpointsModuleId}/__route__/`
 
 /**
+ * Whether `file` is `dir` or inside it.
+ * @param {string} dir
+ * @param {string} file
+ */
+function isInside(dir, file) {
+	const rel = path.relative(dir, file)
+	return !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
+/**
  * @param {Object} options
  * @param {string} options.dir
  * @param {string[]} [options.exclude]
@@ -85,6 +95,11 @@ export function pluginFactory({
 
 		async configureServer(_server) {
 			server = _server
+			// Vite watches its root and the files it has imported. Watch content
+			// elsewhere too, so new and deleted files reach `hotUpdate`.
+			for (const dir of provider.watchDirs) {
+				if (!isInside(server.config.root, dir)) server.watcher.add(dir)
+			}
 			await provider.resolve()
 		},
 
