@@ -12,6 +12,10 @@ import path from 'node:path'
  * @property {string[]} [exclude] - Glob patterns for files to exclude from content scanning
  * @property {string[]} [assetKeywords] - Org keywords holding local file paths, imported as assets, e.g. `['image']`
  * @property {string | undefined} [site] - Absolute URL the site is served from, e.g. `https://example.com`
+ * @property {import('./site.js').SiteProvider} [provider] - Where routes and content come from; file-based routing over `root` when not given
+ * @property {string} [htmlPath] - HTML shell to use instead of `<project root>/index.html`
+ * @property {string} [cacheDir] - Where Vite's cache and the server bundle go, instead of under the project root
+ * @property {string} [publicDir] - Vite's `publicDir`, instead of `<project root>/public`
  */
 
 /** @type {Config} */

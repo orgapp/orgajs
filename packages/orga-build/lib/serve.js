@@ -7,6 +7,7 @@ import { createOrgaBuildConfig } from './plugin.js'
  * @param {import('./config.js').Config} config
  * @param {number} [port]
  * @param {string} [projectRoot]
+ * @returns {Promise<import('vite').ViteDevServer>}
  */
 export async function serve(config, port = 3000, projectRoot = process.cwd()) {
 	const { plugins } = createOrgaBuildConfig({
@@ -18,7 +19,11 @@ export async function serve(config, port = 3000, projectRoot = process.cwd()) {
 		vitePlugins: config.vitePlugins,
 		exclude: config.exclude ?? [],
 		assetKeywords: config.assetKeywords ?? [],
-		site: config.site
+		site: config.site,
+		provider: config.provider,
+		htmlPath: config.htmlPath,
+		cacheDir: config.cacheDir,
+		publicDir: config.publicDir
 	})
 
 	const server = await createServer({
@@ -29,4 +34,5 @@ export async function serve(config, port = 3000, projectRoot = process.cwd()) {
 
 	await server.listen()
 	server.printUrls()
+	return server
 }

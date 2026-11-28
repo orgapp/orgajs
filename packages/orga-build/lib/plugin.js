@@ -1,7 +1,9 @@
+import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
+import { searchForWorkspaceRoot } from 'vite'
 import { devSsrPlugin } from './dev-ssr.js'
 import { htmlShellPlugin } from './html.js'
 import { islandPlugin } from './island.js'
@@ -10,6 +12,7 @@ import { prerenderPlugin } from './prerender.js'
 import { pluginFactory } from './vite.js'
 
 const ssrEntry = fileURLToPath(new URL('./ssr.jsx', import.meta.url))
+const orgaBuildRoot = fileURLToPath(new URL('..', import.meta.url))
 /**
  * Prefix of emitted asset paths in server-rendered markup, replaced per page
  * while prerendering (see `prerender.js`).
@@ -35,8 +38,10 @@ export const alias = {
  * @property {string[]} [exclude] - Glob patterns for files to exclude from content scanning
  * @property {string[]} [assetKeywords] - Org keywords holding local file paths, imported as assets, e.g. `['image']`
  * @property {string | undefined} [site] - Absolute URL the site is served from, e.g. `https://example.com`
- * @property {import('./site.js').SiteProvider} [provider] - Where routes and content come from; file-based routing over `root` when not given
- * @property {string} [htmlPath] - HTML shell to use instead of `<vite root>/index.html`
+ * @property {import('./site.js').SiteProvider | undefined} [provider] - Where routes and content come from; file-based routing over `root` when not given
+ * @property {string | undefined} [htmlPath] - HTML shell to use instead of `<vite root>/index.html`
+ * @property {string | undefined} [cacheDir] - Where Vite's cache (`<cacheDir>/vite`) and the server bundle (`<cacheDir>/ssr`) go, instead of under the Vite root
+ * @property {string | undefined} [publicDir] - Vite's `publicDir`, instead of `<vite root>/public`
  */
 
 /**
@@ -57,14 +62,17 @@ export function orgaBuildPlugin({
 	assetKeywords = [],
 	site,
 	provider,
-	htmlPath
+	htmlPath,
+	cacheDir,
+	publicDir
 }) {
 	// Virtual modules import content files by path, so it must be absolute.
 	root = path.resolve(root)
 	site = normalizeSite(site)
 	const islands = islandPlugin()
 	return [
-		configPlugin({ root, outDir }),
+		configPlugin({ root, outDir, cacheDir, publicDir }),
+		reactFallbackPlugin(),
 		htmlShellPlugin(styles, htmlPath),
 		devSsrPlugin(site, htmlPath),
 		prerenderPlugin(islands, site),
@@ -112,22 +120,100 @@ export function createOrgaBuildConfig({ vitePlugins = [], ...options }) {
 }
 
 /**
+ * Whether React resolves from `dir`, i.e. the site installs its own.
+ * @param {string} dir
+ */
+function hasLocalReact(dir) {
+	try {
+		createRequire(path.join(dir, 'package.json')).resolve('react')
+		return true
+	} catch {
+		return false
+	}
+}
+
+/**
+ * The path with symlinks resolved, as Vite names the files it serves.
+ * @param {string} file
+ */
+function realpath(file) {
+	try {
+		return fs.realpathSync(file)
+	} catch {
+		return file
+	}
+}
+
+const reactSpecifier = /^react(-dom)?(\/|$)/
+const reactFallbackPrefix = '\0orga-build:react/'
+
+/**
+ * Serves React to the dev server's SSR environment from orga-build's own
+ * install when the site has none, e.g. `.org` files with no `node_modules`.
+ *
+ * Each React import becomes an ESM shim that `require`s the package from
+ * orga-build. Vite cannot externalize React here (it resolves externals from
+ * the importer, where there is no React) and an absolute path to it is run
+ * inline, where its CommonJS has no `require`. So `configPlugin` stops
+ * externalizing React and this plugin takes over its imports.
+ *
+ * @returns {import('vite').Plugin}
+ */
+function reactFallbackPlugin() {
+	let enabled = false
+	return {
+		name: 'orga-build:react-fallback',
+		enforce: 'pre',
+		configResolved(config) {
+			enabled = config.command === 'serve' && !hasLocalReact(config.root)
+		},
+		resolveId(id) {
+			if (
+				enabled &&
+				this.environment.name === 'ssr' &&
+				reactSpecifier.test(id)
+			) {
+				return reactFallbackPrefix + id
+			}
+		},
+		load(id) {
+			if (!id.startsWith(reactFallbackPrefix)) return
+			const specifier = id.slice(reactFallbackPrefix.length)
+			const names = Object.keys(require(specifier)).filter(
+				(name) => name !== 'default' && /^[A-Za-z_$][\w$]*$/.test(name)
+			)
+			return [
+				`import { createRequire } from 'node:module'`,
+				`const mod = createRequire(${JSON.stringify(import.meta.url)})(${JSON.stringify(specifier)})`,
+				'export default mod',
+				...names.map(
+					(name) => `export const ${name} = mod[${JSON.stringify(name)}]`
+				)
+			].join('\n')
+		}
+	}
+}
+
+/**
  * @param {Object} options
  * @param {string} options.root - Content root
  * @param {string | undefined} options.outDir
+ * @param {string | undefined} [options.cacheDir]
+ * @param {string | undefined} [options.publicDir]
  * @returns {import('vite').Plugin}
  */
-function configPlugin({ root, outDir }) {
+function configPlugin({ root, outDir, cacheDir, publicDir }) {
 	return {
 		name: 'orga-build:config',
 		config(config, { command }) {
+			const viteRoot = path.resolve(config.root ?? '')
 			const clientOutDir = outDir ?? config.build?.outDir ?? 'dist'
 			const isBuild = command === 'build'
-			const contentDir = path
-				.relative(path.resolve(config.root ?? ''), path.resolve(root))
-				.split(path.sep)
-				.join('/')
+			const localReact = hasLocalReact(viteRoot)
+			const contentDir = path.relative(viteRoot, root).split(path.sep).join('/')
 			return {
+				...(cacheDir ? { cacheDir: path.resolve(cacheDir, 'vite') } : {}),
+				...(publicDir ? { publicDir } : {}),
 				// HTML is served by orga-build:dev-ssr, not Vite's SPA fallback.
 				appType: 'custom',
 				// Asset URLs in server-rendered markup are resolved per page while
@@ -147,14 +233,34 @@ function configPlugin({ root, outDir }) {
 				// aliases turn bare specifiers (e.g. 'react') into absolute paths,
 				// which bypasses Vite's externalization and evaluates CJS packages
 				// inline, without 'module'/'require' globals.
-				resolve: isBuild ? { alias } : {},
+				// In dev, `dedupe` resolves React from the Vite root, so `.org` files
+				// outside it find the site's React; without one, see
+				// `reactFallbackPlugin`.
+				resolve: isBuild
+					? { alias }
+					: localReact
+						? { dedupe: ['react', 'react-dom'] }
+						: {},
 				build: {
 					outDir: clientOutDir,
 					// Also tells Vite to stop watching outDir in dev.
 					emptyOutDir: true,
 					cssCodeSplit: false
 				},
-				server: { forwardConsole: true },
+				server: {
+					forwardConsole: true,
+					// Serve files next to content outside the Vite root, e.g. images
+					// as `/@fs/` URLs. Setting `allow` replaces Vite's default, so
+					// keep that (the workspace root) too.
+					fs: {
+						allow: [
+							searchForWorkspaceRoot(viteRoot),
+							viteRoot,
+							realpath(root),
+							orgaBuildRoot
+						]
+					}
+				},
 				environments: {
 					client: {
 						input: 'index.html',
@@ -173,7 +279,7 @@ function configPlugin({ root, outDir }) {
 							// node_modules once installed), which the scanner never
 							// crawls. Pre-bundle its CJS deps explicitly or the browser
 							// gets raw CommonJS.
-							include: ['react', 'react-dom/client']
+							include: localReact ? ['react', 'react-dom/client'] : []
 						}
 					},
 					ssr: {
@@ -181,12 +287,15 @@ function configPlugin({ root, outDir }) {
 						// The built SSR bundle is self-contained so it can be imported
 						// from its outDir, which sits outside the site's outDir because
 						// it must survive the client build.
-						resolve: isBuild ? { noExternal: true } : {},
+						resolve: isBuild
+							? { noExternal: true }
+							: localReact
+								? {}
+								: { noExternal: ['react', 'react-dom'] },
 						build: {
-							outDir: path.join(
-								path.resolve(config.root ?? ''),
-								'node_modules/.orga-build/ssr'
-							),
+							outDir: cacheDir
+								? path.resolve(cacheDir, 'ssr')
+								: path.join(viteRoot, 'node_modules/.orga-build/ssr'),
 							// Pages live only in this graph now, so their images and CSS
 							// must be emitted here; prerendering copies them to the site.
 							emitAssets: true,
