@@ -157,6 +157,12 @@ describe('site provider', () => {
 			// `#+layout:` names a view.
 			const beta = await read('custom/nested/b/index.html')
 			assert.ok(beta.includes('<section data-view="standalone">'), beta)
+			// The view gets the `.org` file's `headings`.
+			assert.ok(
+				beta.includes('<nav><a href="#details">Details</a></nav>'),
+				beta
+			)
+			assert.ok(beta.includes('<h1 id="details"'), beta)
 			// An asset keyword the page sets resolves from its `.org` file, in the
 			// page's exports and in its collection entry alike.
 			assert.ok(

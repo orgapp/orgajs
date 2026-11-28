@@ -9,8 +9,10 @@ import { renderPageHtml } from '../html.js'
 import { orgaBuildPlugin } from '../plugin.js'
 import {
 	counterComponent,
+	headingsFixture,
 	listFiles,
 	quiet,
+	readHeadings,
 	writeIslandFixture,
 	writeZeroDepFixture
 } from './fixtures.js'
@@ -888,6 +890,26 @@ export function GET() {
 					await fs.access(path.join(pageDir, src))
 				}
 			}
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true })
+		}
+	})
+
+	test('exports the headings of org pages', async () => {
+		const dir = path.join(__dirname, 'fixtures-headings')
+		try {
+			await fs.mkdir(dir, { recursive: true })
+			await fs.writeFile(path.join(dir, 'post.org'), headingsFixture.org)
+			await fs.writeFile(path.join(dir, '_layout.tsx'), headingsFixture.layout)
+			await fs.writeFile(path.join(dir, 'empty.org'), 'no headings\n')
+			await viteBuild(dir)
+			const read = (/** @type {string} */ page) =>
+				fs.readFile(path.join(dir, 'dist', page, 'index.html'), 'utf-8')
+			assert.deepEqual(
+				readHeadings(await read('post')),
+				headingsFixture.expected
+			)
+			assert.deepEqual(readHeadings(await read('empty')), [])
 		} finally {
 			await fs.rm(dir, { recursive: true, force: true })
 		}

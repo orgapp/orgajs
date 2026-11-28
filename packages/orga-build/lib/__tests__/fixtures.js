@@ -231,8 +231,13 @@ export default function Post({ title, slug, entry, children }) {
 	)
 }
 `,
-		'site/views/Standalone.tsx': `export default function Standalone({ children }) {
-	return <section data-view="standalone">{children}</section>
+		'site/views/Standalone.tsx': `export default function Standalone({ headings = [], children }) {
+	return (
+		<section data-view="standalone">
+			<nav>{headings.map((h) => <a key={h.id} href={'#' + h.id}>{h.text}</a>)}</nav>
+			{children}
+		</section>
+	)
 }
 `,
 		'site/views/Home.tsx': `import { getCollection } from 'orga-build:content'
@@ -267,4 +272,56 @@ export function GET() {
 		await fs.writeFile(path.join(base, file), data)
 	}
 	return { base, content, site }
+}
+
+/**
+ * A page whose headings carry markup, a TODO keyword, priority and tags, a
+ * `CUSTOM_ID` and a repeated title, and a layout printing its `headings`.
+ */
+export const headingsFixture = {
+	org: `#+title: Headings
+
+* TODO [#A] Hello *bold* [[https://example.com][link]] :tag:
+* Custom
+:PROPERTIES:
+:CUSTOM_ID: cid
+:END:
+** Same
+** Same
+`,
+	layout: `export default function Layout({ headings, children }) {
+	return <main><pre id="headings">{JSON.stringify(headings)}</pre>{children}</main>
+}
+`,
+	expected: [
+		{ level: 1, id: 'hello-bold-link', text: 'Hello bold link' },
+		{ level: 1, id: 'cid', text: 'Custom' },
+		{ level: 2, id: 'same', text: 'Same' },
+		{ level: 2, id: 'same-1', text: 'Same' }
+	]
+}
+
+/**
+ * The `headings` the layout of `headingsFixture` printed into `html`, after
+ * checking each one's `id` is on a rendered heading.
+ * @param {string} html
+ * @returns {unknown}
+ */
+export function readHeadings(html) {
+	const json = html.match(/<pre id="headings">([^<]*)<\/pre>/)?.[1]
+	if (json === undefined) throw new Error(`no headings in:\n${html}`)
+	const headings = JSON.parse(
+		json
+			.replaceAll('&quot;', '"')
+			.replaceAll('&#x27;', "'")
+			.replaceAll('&lt;', '<')
+			.replaceAll('&gt;', '>')
+			.replaceAll('&amp;', '&')
+	)
+	for (const { level, id } of headings) {
+		if (!html.includes(`<h${level} id="${id}"`)) {
+			throw new Error(`no <h${level} id="${id}"> in:\n${html}`)
+		}
+	}
+	return headings
 }

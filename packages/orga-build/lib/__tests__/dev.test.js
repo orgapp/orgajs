@@ -11,9 +11,11 @@ import { createCustomSiteProvider, loadSiteDefinition } from '../site.js'
 import { serveSite } from '../site-command.js'
 import {
 	counterComponent,
+	headingsFixture,
 	listFiles,
 	MountedProvider,
 	quiet,
+	readHeadings,
 	writeIslandFixture,
 	writeSiteFixture,
 	writeZeroDepFixture
@@ -319,6 +321,24 @@ export default function List() {
 				list.html.includes('<img id="post" src="/cover.png"'),
 				list.html
 			)
+		} finally {
+			await site.close()
+		}
+	})
+
+	test('exports the headings of org pages', async () => {
+		const site = await startSite('fixtures-dev-headings', 5192, {
+			'post.org': headingsFixture.org,
+			'_layout.tsx': headingsFixture.layout
+		})
+		try {
+			const { html } = await site.get('post')
+			assert.deepEqual(readHeadings(html), headingsFixture.expected)
+			await site.write('post.org', '* Edited\n')
+			await site.until('post', (html) => html.includes('<h1 id="edited"'))
+			assert.deepEqual(readHeadings((await site.get('post')).html), [
+				{ level: 1, id: 'edited', text: 'Edited' }
+			])
 		} finally {
 			await site.close()
 		}
