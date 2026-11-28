@@ -35,6 +35,8 @@ export const alias = {
  * @property {string[]} [exclude] - Glob patterns for files to exclude from content scanning
  * @property {string[]} [assetKeywords] - Org keywords holding local file paths, imported as assets, e.g. `['image']`
  * @property {string | undefined} [site] - Absolute URL the site is served from, e.g. `https://example.com`
+ * @property {import('./site.js').SiteProvider} [provider] - Where routes and content come from; file-based routing over `root` when not given
+ * @property {string} [htmlPath] - HTML shell to use instead of `<vite root>/index.html`
  */
 
 /**
@@ -53,7 +55,9 @@ export function orgaBuildPlugin({
 	rehypePlugins = [],
 	exclude = [],
 	assetKeywords = [],
-	site
+	site,
+	provider,
+	htmlPath
 }) {
 	// Virtual modules import content files by path, so it must be absolute.
 	root = path.resolve(root)
@@ -61,13 +65,21 @@ export function orgaBuildPlugin({
 	const islands = islandPlugin()
 	return [
 		configPlugin({ root, outDir }),
-		htmlShellPlugin(styles),
-		devSsrPlugin(site),
+		htmlShellPlugin(styles, htmlPath),
+		devSsrPlugin(site, htmlPath),
 		prerenderPlugin(islands, site),
 		islands,
-		setupOrga({ containerClass, root, rehypePlugins, assetKeywords }),
+		setupOrga({
+			containerClass,
+			root,
+			rehypePlugins,
+			assetKeywords,
+			resolveLink: provider?.resolveLinkSync,
+			// A custom site names views with `#+layout:`, not modules to import.
+			stripLayoutKeyword: provider?.mode === 'custom'
+		}),
 		react(),
-		pluginFactory({ dir: root, exclude, assetKeywords, site })
+		pluginFactory({ dir: root, exclude, assetKeywords, site, provider })
 	]
 }
 

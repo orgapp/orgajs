@@ -59,3 +59,39 @@ export default function Page() {
 `
 	)
 }
+
+/**
+ * A provider that mounts org files at routes their paths do not mirror.
+ * @param {string} dir
+ * @param {Record<string, string>} routes - Slug to file, relative to `dir`
+ * @returns {import('../site.js').SiteProvider}
+ */
+export function mountedProvider(dir, routes) {
+	const pages = Object.fromEntries(
+		Object.entries(routes).map(([slug, file]) => [
+			slug,
+			{ dataPath: path.join(dir, file), data: {} }
+		])
+	)
+	const slugs = new Map(
+		Object.entries(pages).map(([slug, page]) => [page.dataPath, slug])
+	)
+	return {
+		mode: 'custom',
+		watchDirs: [dir],
+		async resolve() {
+			return {
+				pages,
+				endpoints: {},
+				layouts: {},
+				components: null,
+				entries: []
+			}
+		},
+		invalidate() {},
+		resolveLinkSync(filePath, href) {
+			const target = path.resolve(path.dirname(filePath), decodeURI(href))
+			return slugs.get(target) ?? null
+		}
+	}
+}

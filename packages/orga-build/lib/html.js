@@ -7,12 +7,14 @@ import { escapeHtml } from './util.js'
 const defaultIndexHtml = fileURLToPath(new URL('./index.html', import.meta.url))
 
 /**
- * Read the HTML shell: the user's `index.html` in the Vite root, or the
- * default one shipped with orga-build.
+ * Read the HTML shell: `htmlPath` if given, else the user's `index.html` in
+ * the Vite root, or the default one shipped with orga-build.
  *
  * @param {string} root - Vite root
+ * @param {string} [htmlPath] - HTML shell to use instead
  */
-export async function readIndexHtml(root) {
+export async function readIndexHtml(root, htmlPath) {
+	if (htmlPath) return fs.readFile(htmlPath, 'utf-8')
 	const userIndexHtml = path.join(root, 'index.html')
 	const file = (await exists(userIndexHtml)) ? userIndexHtml : defaultIndexHtml
 	return fs.readFile(file, 'utf-8')
@@ -27,9 +29,10 @@ export async function readIndexHtml(root) {
  * dev and bundles in build.
  *
  * @param {string[]} [styles]
+ * @param {string} [htmlPath] - HTML shell to use instead of `<root>/index.html`
  * @returns {import('vite').Plugin}
  */
-export function htmlShellPlugin(styles = []) {
+export function htmlShellPlugin(styles = [], htmlPath) {
 	/** @type {string} */
 	let root
 	/** @type {string} */
@@ -50,7 +53,7 @@ export function htmlShellPlugin(styles = []) {
 		},
 		async load(id) {
 			if (id === indexHtmlPath) {
-				return readIndexHtml(root)
+				return readIndexHtml(root, htmlPath)
 			}
 		},
 		transformIndexHtml: {

@@ -1,6 +1,6 @@
 import path from 'node:path'
-import { setup } from './files.js'
 import { clientRuntime } from './island.js'
+import { createFileSystemProvider } from './site.js'
 import { isLocalPath } from './util.js'
 
 const magicModulePrefix = '/@orga-build/'
@@ -18,24 +18,33 @@ const endpointModulePrefix = `${endpointsModuleId}/__route__/`
  * @param {string[]} [options.exclude]
  * @param {string[]} [options.assetKeywords] - Org keywords holding local file paths
  * @param {string | undefined} [options.site] - Absolute site URL, exported as `site`
+ * @param {import('./site.js').SiteProvider} [options.provider] - Where routes and
+ *   content come from; file-based routing over `dir` when not given
  * @returns {import('vite').Plugin}
  */
-export function pluginFactory({ dir, exclude = [], assetKeywords = [], site }) {
-	/** @type {ReturnType<typeof setup>} */
-	let files
+export function pluginFactory({
+	dir,
+	exclude = [],
+	assetKeywords = [],
+	site,
+	provider: customProvider
+}) {
+	/** @type {import('./site.js').SiteProvider} */
+	let provider
 	/** @type {import('vite').ViteDevServer | undefined} */
 	let server
-	const contentDir = path.resolve(dir)
 
 	/**
-	 * Whether a changed file lives in the content root, skipping dot paths the
-	 * same way route discovery does.
+	 * Whether a changed file lives in a directory the provider watches, skipping
+	 * dot paths the same way route discovery does.
 	 * @param {string} file
 	 */
 	function isContentFile(file) {
-		const rel = path.relative(contentDir, file)
-		if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false
-		return !rel.split(path.sep).some((segment) => segment.startsWith('.'))
+		return provider.watchDirs.some((watchDir) => {
+			const rel = path.relative(watchDir, file)
+			if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false
+			return !rel.split(path.sep).some((segment) => segment.startsWith('.'))
+		})
 	}
 
 	return {
@@ -50,12 +59,17 @@ export function pluginFactory({ dir, exclude = [], assetKeywords = [], site }) {
 		}),
 
 		configResolved(config) {
+			if (customProvider) {
+				provider = customProvider
+				return
+			}
 			// Exclude the outDir Vite actually writes the site to (it may sit inside
 			// the content root), so generated files are never discovered as routes.
 			// Read it from the client environment: during a build, `config.build`
 			// is the current environment's (e.g. the SSR outDir).
 			const outDir = config.environments.client.build.outDir
-			files = setup(dir, {
+			provider = createFileSystemProvider({
+				dir,
 				outDir: path.resolve(config.root, outDir),
 				exclude,
 				// Preview drafts in dev; leave them out of the build.
@@ -63,11 +77,15 @@ export function pluginFactory({ dir, exclude = [], assetKeywords = [], site }) {
 			})
 		},
 
+		// Resolve eagerly, so route conflicts surface at startup and a provider's
+		// link resolver is ready before `.org` modules transform.
+		async buildStart() {
+			await provider.resolve()
+		},
+
 		async configureServer(_server) {
 			server = _server
-			// Eagerly run file discovery so route conflicts surface at startup
-			await files.pages()
-			await files.endpoints()
+			await provider.resolve()
 		},
 
 		hotUpdate({ file }) {
@@ -77,8 +95,8 @@ export function pluginFactory({ dir, exclude = [], assetKeywords = [], site }) {
 			const rendered =
 				server?.environments.ssr.moduleGraph.getModulesByFile(file)
 			if (!isContentFile(file) && !rendered?.size) return
-			// Invalidate in-memory file caches so added/removed routes are picked up
-			files.invalidate()
+			// Invalidate in-memory caches so added/removed routes are picked up
+			provider.invalidate()
 			// The generated modules list files by path, so regenerate them all:
 			// otherwise added pages are missing and deleted layouts stay imported.
 			const { moduleGraph } = this.environment
@@ -122,7 +140,8 @@ export function pluginFactory({ dir, exclude = [], assetKeywords = [], site }) {
 			}
 			if (id.startsWith(pagesModuleId)) {
 				const pageId = id.replace(pagesModuleId, '')
-				const page = await files.page(pageId)
+				const { pages } = await provider.resolve()
+				const page = pages[pageId]
 				if (!page) return
 				// Org pages take `_components` as the `components` prop.
 				if (page.dataPath.endsWith('.org')) {
@@ -142,14 +161,15 @@ export {default} from '${page.dataPath}';
 			if (id.startsWith(endpointModulePrefix)) {
 				const routeHex = id.slice(endpointModulePrefix.length)
 				const endpointId = Buffer.from(routeHex, 'hex').toString('utf-8')
-				const endpoint = await files.endpoint(endpointId)
+				const { endpoints } = await provider.resolve()
+				const endpoint = endpoints[endpointId]
 				if (endpoint) {
 					return `export * from '${endpoint.dataPath}';`
 				}
 			}
 
 			if (id === `${magicModulePrefix}layouts`) {
-				const layouts = await files.layouts()
+				const { layouts } = await provider.resolve()
 				/** @type {string[]} */
 				const imports = []
 				const lines = Object.entries(layouts).map(([key, value], i) => {
@@ -171,14 +191,14 @@ export default layouts;
 	}
 
 	async function renderPageList() {
-		const pages = await files.pages()
+		const { pages } = await provider.resolve()
 		return renderModuleMap('pages', pages, (id) =>
 			path.join(magicModulePrefix, 'pages', id)
 		)
 	}
 
 	async function renderEndpointList() {
-		const endpoints = await files.endpoints()
+		const { endpoints } = await provider.resolve()
 		return renderModuleMap(
 			'endpoints',
 			endpoints,
@@ -209,7 +229,7 @@ export default layouts;
 	}
 
 	async function renderComponents() {
-		const components = await files.components()
+		const { components } = await provider.resolve()
 		if (components) {
 			return `export * from '${components}'`
 		}
@@ -217,7 +237,7 @@ export default layouts;
 	}
 
 	async function renderContentModule() {
-		const entries = await files.contentEntries()
+		const { entries } = await provider.resolve()
 		const manifest = JSON.stringify(entries, null, 2)
 		const assets = renderAssetKeywords(entries)
 

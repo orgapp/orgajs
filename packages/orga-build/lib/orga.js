@@ -13,12 +13,18 @@ import { isLocalPath } from './util.js'
  * @param {string} options.root - Root directory for content files
  * @param {import('unified').PluggableList} [options.rehypePlugins] - Extra rehype plugins appended to defaults
  * @param {string[]} [options.assetKeywords] - Org keywords holding local file paths
+ * @param {LinkResolver | null} [options.resolveLink] - Slug of the page an `.org`
+ *   link points at; by default, the file's path under `root`
+ * @param {boolean} [options.stripLayoutKeyword] - Drop `#+layout:` so
+ *   `@orgajs/orgx` does not import its value as a layout module
  */
 export function setupOrga({
 	containerClass,
 	root,
 	rehypePlugins = [],
-	assetKeywords = []
+	assetKeywords = [],
+	resolveLink = null,
+	stripLayoutKeyword = false
 }) {
 	/** Vite's `base`, set once the config resolves. */
 	const site = { base: '/' }
@@ -34,15 +40,34 @@ export function setupOrga({
 		_orga({
 			rehypePlugins: [
 				[rehypeWrap, { className: containerClass }],
-				[rewriteOrgFileLinks, { root, site }],
+				[rewriteOrgFileLinks, { root, site, resolveLink }],
 				[mediaAssets, { keywords: assetKeywords }],
+				...(stripLayoutKeyword ? [stripLayout] : []),
 				...rehypePlugins
 			]
 		})
 	]
 }
 
+/**
+ * @callback LinkResolver
+ * @param {string} filePath - The `.org` file the link is in
+ * @param {string} href - The link's target, without `#fragment`
+ * @returns {string | null} Slug of the target page, or null if there is none
+ */
+
 // --- plugins ---
+
+/**
+ * Drop `#+layout:` before `@orgajs/orgx` turns its value into
+ * `import OrgLayout from "<value>"`.
+ */
+function stripLayout() {
+	/** @param {any} tree */
+	return (tree) => {
+		delete tree.data?.layout
+	}
+}
 
 /**
  * Import local images and videos, and the files named by `keywords`, so Vite
@@ -138,8 +163,9 @@ function rehypeWrap({ className = [] }) {
  * @param {Object} options
  * @param {string} options.root
  * @param {{ base: string }} options.site
+ * @param {LinkResolver | null} options.resolveLink
  */
-function rewriteOrgFileLinks({ root, site }) {
+function rewriteOrgFileLinks({ root, site, resolveLink }) {
 	/**
 	 * @param {any} tree
 	 * @param {import('vfile').VFile} [file]
@@ -157,12 +183,17 @@ function rewriteOrgFileLinks({ root, site }) {
 			const hash = hashIndex === -1 ? '' : href.slice(hashIndex)
 			if (!target.endsWith('.org')) return
 
-			const targetSlug = resolveOrgHrefToContentSlug({
-				root,
-				filePath,
-				href: target
-			})
-			if (!targetSlug) return
+			const targetSlug = resolveLink
+				? resolveLink(filePath, target)
+				: resolveOrgHrefToContentSlug({ root, filePath, href: target })
+			if (!targetSlug) {
+				if (resolveLink) {
+					console.warn(
+						`[orga-build] Unresolved link "${href}" in ${filePath}: no page is built from that file.`
+					)
+				}
+				return
+			}
 			node.properties.href = pageUrl(targetSlug) + hash
 		})
 
@@ -174,9 +205,11 @@ function rewriteOrgFileLinks({ root, site }) {
 		function pageUrl(slug) {
 			const { base } = site
 			if ((base === './' || base === '') && filePath) {
-				const depth = getSlugFromContentFilePath(path.relative(root, filePath))
-					.split('/')
-					.filter(Boolean).length
+				// The page's own slug: a link to its own file resolves to it.
+				const ownSlug =
+					resolveLink?.(filePath, `./${path.basename(filePath)}`) ??
+					getSlugFromContentFilePath(path.relative(root, filePath))
+				const depth = ownSlug.split('/').filter(Boolean).length
 				return (depth ? '../'.repeat(depth) : './') + slug.slice(1)
 			}
 			return base.replace(/\/$/, '') + slug
