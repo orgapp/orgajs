@@ -6,6 +6,8 @@ declare module 'orga-build:content' {
 		filePath: string
 		ext: 'org' | 'tsx' | 'jsx'
 		data: Record<string, unknown>
+		/** What a custom site's `ctx.scan()` `extend` added to the page's `.org` file */
+		extra?: Record<string, unknown>
 	}
 
 	/**
@@ -46,9 +48,16 @@ declare module 'orga-build:content' {
 	): Array<ContentEntry | undefined>
 
 	/**
-	 * Alias for getPages
+	 * Get the entries of a collection a custom site names in `resolve()`,
+	 * in its order; for any other name, `getPages(name, filter)`
+	 * @param name - A collection name, or a path prefix as for `getPages`
+	 * @param filter - Optional filter function to further refine results
+	 * @returns Array of matching content entries
 	 */
-	export const getCollection: typeof getPages
+	export function getCollection(
+		name?: string,
+		filter?: (entry: ContentEntry) => boolean
+	): ContentEntry[]
 
 	/**
 	 * Alias for getPage

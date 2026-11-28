@@ -26,6 +26,8 @@ import { parseSync } from 'vite'
  * @property {string} filePath
  * @property {'org' | 'tsx' | 'jsx'} ext
  * @property {Record<string, unknown>} data
+ * @property {Record<string, unknown>} [extra]
+ *   What a custom site's `extend` added to the page's `.org` file
  */
 
 /**
@@ -43,7 +45,7 @@ function getFileExtension(filePath) {
  * @param {string} slug - e.g. '/writing/foo', '/content/writing/2025/post', '/'
  * @returns {string} - e.g. 'writing', 'content/writing/2025', ''
  */
-function getContentPath(slug) {
+export function getContentPath(slug) {
 	// Remove leading slash
 	let normalized = slug.replace(/^\/+/, '')
 	// Remove trailing slash
@@ -70,7 +72,7 @@ function getContentPath(slug) {
  * @param {string} slug - e.g. '/writing/foo', '/writing', '/'
  * @returns {string} - e.g. 'foo', 'writing', 'index'
  */
-function getContentId(slug) {
+export function getContentId(slug) {
 	// Remove leading and trailing slashes
 	const normalized = slug.replace(/^\/+/, '').replace(/\/+$/, '')
 
@@ -349,7 +351,7 @@ function literalValue(node) {
  * Whether a page is marked `#+draft: t` (or `true`, `yes`).
  * @param {Record<string, unknown>} data
  */
-function isDraft(data) {
+export function isDraft(data) {
 	return /^(t|true|yes)$/i.test(String(data.draft ?? '').trim())
 }
 

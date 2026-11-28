@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
 /**
  * @param {string} str
  * @returns {string}
@@ -23,4 +26,17 @@ export function isLocalPath(src) {
 		src !== '' &&
 		!/^([a-z][a-z\d+.-]*:|\/\/)/i.test(src)
 	)
+}
+
+/**
+ * The path with symlinks resolved, as Vite names the files it serves, or the
+ * absolute path when it does not exist.
+ * @param {string} file
+ */
+export function realpath(file) {
+	try {
+		return fs.realpathSync(file)
+	} catch {
+		return path.resolve(file)
+	}
 }

@@ -154,3 +154,113 @@ export async function writeZeroDepFixture(files) {
 	}
 	return { base, content, project }
 }
+
+/**
+ * A site defined apart from its content, in a fresh temporary folder, with
+ * neither holding `node_modules`. `notes/*.org` mount at `/n/<name>` and
+ * `deep/beta.org` at `/custom/nested/b`, which their folders do not mirror;
+ * `/` is a view alone listing the `notes` collection, and `/feed.json` an
+ * endpoint over it.
+ */
+export async function writeSiteFixture() {
+	const base = await fs.mkdtemp(path.join(os.tmpdir(), 'orga-build-site-'))
+	const content = path.join(base, 'content')
+	const site = path.join(base, 'site')
+	/** @type {Record<string, string | Buffer>} */
+	const files = {
+		'content/notes/alpha.org':
+			'#+title: Alpha\n#+image: ./cover.png\n\n[[../deep/beta.org::#details][beta]] and [[./missing.org][missing]]\n',
+		// Larger than Vite's inline limit, so it is emitted as a file.
+		'content/notes/cover.png': Buffer.alloc(8192, 1),
+		'content/notes/draft.org': '#+title: Draft\n#+draft: t\n\nnot yet\n',
+		'content/notes/_fragment.org': 'left out of scans\n',
+		'content/deep/beta.org':
+			'#+title: Beta\n#+layout: standalone\n\n* Details\n\n[[../notes/alpha.org][alpha]]\n',
+		'site/index.html':
+			'<!doctype html><html><head><title>%orga.title%</title><meta property="og:image" content="%orga.image%"></head><body><div id="root"></div></body></html>',
+		// TypeScript importing a relative helper, with no package.json.
+		'site/orga.site.ts': `import { countWords } from './lib/words'
+
+type Doc = { relativePath: string; slug: string; source: string }
+
+export default {
+	views: {
+		default: 'views/Post.tsx',
+		standalone: 'views/Standalone.tsx'
+	},
+	async resolve(ctx) {
+		const notes = await ctx.scan('notes/*.org', {
+			extend: (doc: Doc) => ({ words: countWords(doc.source) })
+		})
+		const beta = await ctx.scanOne('deep/beta.org')
+		return {
+			pages: [
+				{ route: '/', view: 'views/Home.tsx', data: { title: 'Home' } },
+				...notes.map((org: Doc) => ({ route: '/n/' + org.slug, org })),
+				{ route: '/custom/nested/b/', org: beta }
+			],
+			endpoints: [{ route: '/feed.json', module: 'feed.json.ts' }],
+			collections: { notes: [...notes, beta] }
+		}
+	}
+}
+`,
+		'site/lib/words.ts':
+			'export const countWords = (text: string): number => text.split(/\\s+/).filter(Boolean).length\n',
+		'site/views/Root.tsx': `import './root.css'
+
+export function RootLayout({ children }) {
+	return <div className="root">{children}</div>
+}
+`,
+		'site/views/root.css': '.root { color: rebeccapurple; }\n',
+		'site/views/Post.tsx': `import { RootLayout } from './Root'
+
+export default function Post({ title, slug, entry, children }) {
+	return (
+		<RootLayout>
+			<article data-view="post" data-slug={slug} data-entry={entry.slug}>
+				<h1>{title}</h1>
+				{children}
+			</article>
+		</RootLayout>
+	)
+}
+`,
+		'site/views/Standalone.tsx': `export default function Standalone({ children }) {
+	return <section data-view="standalone">{children}</section>
+}
+`,
+		'site/views/Home.tsx': `import { getCollection } from 'orga-build:content'
+import { RootLayout } from './Root'
+
+export default function Home({ title }) {
+	return (
+		<RootLayout>
+			<h1>{title}</h1>
+			<ul>
+				{getCollection('notes').map((e) => (
+					<li key={e.slug}>
+						<a href={e.slug}>{String(e.data.title)}</a>
+						<span>{String(e.extra.words)} words</span>
+						{e.data.image ? <img src={String(e.data.image)} /> : null}
+					</li>
+				))}
+			</ul>
+		</RootLayout>
+	)
+}
+`,
+		'site/feed.json.ts': `import { getCollection } from 'orga-build:content'
+
+export function GET() {
+	return new Response(JSON.stringify(getCollection('notes', (e) => e.id !== 'b').map((e) => [e.slug, e.data.image])))
+}
+`
+	}
+	for (const [file, data] of Object.entries(files)) {
+		await fs.mkdir(path.dirname(path.join(base, file)), { recursive: true })
+		await fs.writeFile(path.join(base, file), data)
+	}
+	return { base, content, site }
+}

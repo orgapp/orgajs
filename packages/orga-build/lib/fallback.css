@@ -1,0 +1,73 @@
+:root {
+	color-scheme: light dark;
+}
+
+.orga-fallback {
+	max-width: 68ch;
+	margin: 0 auto;
+	padding: 2.5rem 1.25rem 4rem;
+	font-family:
+		system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+	font-size: 1rem;
+	line-height: 1.65;
+}
+
+.orga-fallback h1,
+.orga-fallback h2,
+.orga-fallback h3,
+.orga-fallback h4 {
+	line-height: 1.25;
+	margin-top: 2em;
+	margin-bottom: 0.6em;
+}
+
+.orga-fallback > :first-child {
+	margin-top: 0;
+}
+
+.orga-fallback p,
+.orga-fallback ul,
+.orga-fallback ol,
+.orga-fallback blockquote,
+.orga-fallback pre,
+.orga-fallback table {
+	margin-top: 0;
+	margin-bottom: 1.15em;
+}
+
+.orga-fallback img,
+.orga-fallback video {
+	max-width: 100%;
+	height: auto;
+}
+
+.orga-fallback pre {
+	overflow-x: auto;
+	padding: 0.9rem 1rem;
+	border-radius: 6px;
+	background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.orga-fallback code {
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-size: 0.9em;
+}
+
+.orga-fallback blockquote {
+	margin-left: 0;
+	padding-left: 1rem;
+	border-left: 3px solid color-mix(in srgb, currentColor 25%, transparent);
+	opacity: 0.85;
+}
+
+.orga-fallback table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.orga-fallback th,
+.orga-fallback td {
+	text-align: left;
+	padding: 0.4rem 0.6rem;
+	border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
