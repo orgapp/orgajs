@@ -121,6 +121,33 @@ export class MountedProvider {
 export const quiet = { name: 'quiet', config: () => ({ logLevel: 'silent' }) }
 
 /**
+ * A plugin that keeps what Vite logs, instead of printing it, in `messages`.
+ * @returns {import('vite').Plugin & { messages: string[] }}
+ */
+export function recordLogs() {
+	/** @type {string[]} */
+	const messages = []
+	const record = (/** @type {string} */ message) => {
+		messages.push(message)
+	}
+	return {
+		name: 'record-logs',
+		messages,
+		config: () => ({
+			customLogger: {
+				info: record,
+				warn: record,
+				warnOnce: record,
+				error: record,
+				clearScreen() {},
+				hasErrorLogged: () => false,
+				hasWarned: false
+			}
+		})
+	}
+}
+
+/**
  * Every file and folder under `dir`, relative and sorted.
  * @param {string} dir
  */
