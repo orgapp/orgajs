@@ -17,9 +17,10 @@ const ssrEntry = fileURLToPath(new URL('./ssr.jsx', import.meta.url))
  * - Only GET/HEAD requests that accept HTML are rendered; assets pass through
  *
  * @param {string | undefined} site - Absolute site URL, passed to endpoints and placeholders
+ * @param {string} [htmlPath] - HTML shell to use instead of `<root>/index.html`
  * @returns {import('vite').Plugin}
  */
-export function devSsrPlugin(site) {
+export function devSsrPlugin(site, htmlPath) {
 	return {
 		name: 'orga-build:dev-ssr',
 		// Run before other plugins' middlewares (e.g. Cloudflare) so HTML
@@ -116,7 +117,7 @@ export function devSsrPlugin(site) {
 
 					const template = await server.transformIndexHtml(
 						url,
-						await readIndexHtml(server.config.root)
+						await readIndexHtml(server.config.root, htmlPath)
 					)
 					const html = renderPageHtml(template, {
 						content: render(pathname, islandUrl),

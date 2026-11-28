@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { orgaBuildPlugin } from '../plugin.js'
-import { writeIslandFixture } from './fixtures.js'
+import { MountedProvider, writeIslandFixture } from './fixtures.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -307,6 +307,37 @@ export default function List() {
 				list.html.includes('<img id="post" src="/cover.png"'),
 				list.html
 			)
+		} finally {
+			await site.close()
+		}
+	})
+
+	test('serves routes and the shell of a custom provider', async () => {
+		const name = 'fixtures-dev-provider'
+		const dir = path.join(__dirname, name)
+		const site = await startSite(
+			name,
+			5187,
+			{
+				'shell.html':
+					'<html><head><meta name="shell" content="custom"></head><body><div id="root"></div></body></html>',
+				'alpha.org': '[[./beta.org][beta]]\n',
+				'beta.org': '#+layout: standalone\n\nbeta\n'
+			},
+			{
+				htmlPath: path.join(dir, 'shell.html'),
+				provider: new MountedProvider(dir, {
+					'/a': 'alpha.org',
+					'/custom/b': 'beta.org'
+				})
+			}
+		)
+		try {
+			const { html } = await site.get('a')
+			assert.ok(html.includes('<meta name="shell" content="custom">'), html)
+			assert.ok(html.includes('href="/custom/b"'), html)
+			assert.equal((await site.get('custom/b')).status, 200)
+			assert.equal((await site.get('alpha')).status, 404)
 		} finally {
 			await site.close()
 		}
