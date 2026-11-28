@@ -43,7 +43,8 @@ export function setupOrga({
 				[rewriteOrgFileLinks, { root, site, resolveLink }],
 				[mediaAssets, { keywords: assetKeywords }],
 				...(stripLayoutKeyword ? [stripLayout] : []),
-				...rehypePlugins
+				...rehypePlugins,
+				exportHeadings
 			]
 		})
 	]
@@ -67,6 +68,41 @@ function stripLayout() {
 	return (tree) => {
 		delete tree.data?.layout
 	}
+}
+
+/**
+ * Export the page's headings, `{ level, id, text }` of each `h1`–`h6` with an
+ * `id`, as `headings`, for a table of contents. It runs last, so the ids are
+ * the rendered ones.
+ */
+function exportHeadings() {
+	/** @param {any} tree */
+	return (tree) => {
+		/** @type {Array<{ level: number, id: string, text: string }>} */
+		const headings = []
+		visitParents(tree, 'element', (node) => {
+			const level = /^h([1-6])$/.exec(node.tagName)?.[1]
+			const id = node.properties?.id
+			if (!level || typeof id !== 'string' || !id) return
+			headings.push({ level: Number(level), id, text: toText(node).trim() })
+		})
+		// Ours, not a `#+headings:` keyword's literal export.
+		delete tree.data?.headings
+		tree.children.unshift({
+			type: 'jsx',
+			value: `export const headings = ${JSON.stringify(headings)}`,
+			children: []
+		})
+	}
+}
+
+/**
+ * @param {any} node
+ * @returns {string}
+ */
+function toText(node) {
+	if (node.type === 'text') return node.value
+	return (node.children ?? []).map(toText).join('')
 }
 
 /**

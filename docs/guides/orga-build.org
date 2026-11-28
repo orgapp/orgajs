@@ -33,6 +33,8 @@ These values will be available as props in your layout file, allowing you to use
 
 Additionally, the layout component receives a =pages= prop, which is an array of page objects representing the pages within the current folder. This feature makes it easy to build navigation components that reflect the structure of your website.
 
+A layout also receives the page's =headings=, one ={ level, id, text }= per heading with the =id= it renders with (its =CUSTOM_ID=, or a slug of its text), for an "On this page" table of contents. A =.org= file exports them too: =import { headings } from './post.org'=.
+
 ** Build Commands
 
 =orga-build= supports two lifecycle hooks: =preBuild= and =postBuild=. These hooks allow you to run custom commands before and after the main build process, respectively. You can set up these hooks in the =orga.config.js= file by exporting named variables:
