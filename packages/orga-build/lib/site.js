@@ -242,7 +242,9 @@ const siteFiles = [
  *
  * @param {string} siteDir
  * @param {'serve' | 'build'} [command]
- * @returns {Promise<{ siteDef: SiteDefinition, file: string }>}
+ * @returns {Promise<{ siteDef: SiteDefinition, file: string, dependencies: string[] }>}
+ *   The definition, its file, and the files it imports: a dev server
+ *   restarts when one changes, as the definition is not reloaded.
  */
 export async function loadSiteDefinition(siteDir, command = 'build') {
 	let file
@@ -274,7 +276,7 @@ export async function loadSiteDefinition(siteDir, command = 'build') {
 			`orga-build: ${file} must default-export defineSite({ resolve(ctx) { ... } })`
 		)
 	}
-	return { siteDef, file }
+	return { siteDef, file, dependencies: loaded?.dependencies ?? [] }
 }
 
 /** orga-build's readable view, for pages no site view renders. */

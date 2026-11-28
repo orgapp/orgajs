@@ -87,7 +87,11 @@ describe('site provider', () => {
 		const out = path.join(base, 'out')
 		const warn = t.mock.method(console, 'warn', () => {})
 		const buildSite = async () => {
-			const { siteDef } = await loadSiteDefinition(site, 'build')
+			const { siteDef, dependencies } = await loadSiteDefinition(site, 'build')
+			assert.ok(
+				dependencies.some((file) => file.endsWith('words.ts')),
+				dependencies.join()
+			)
 			await build(
 				{
 					root: content,
