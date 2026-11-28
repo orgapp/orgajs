@@ -153,6 +153,13 @@ describe('site provider', () => {
 			// `#+layout:` names a view.
 			const beta = await read('custom/nested/b/index.html')
 			assert.ok(beta.includes('<section data-view="standalone">'), beta)
+			// An asset keyword the page sets resolves from its `.org` file, in the
+			// page's exports and in its collection entry alike.
+			assert.ok(
+				beta.includes(`property="og:image" content="/assets/${cover}"`),
+				beta
+			)
+			assert.equal(home.split(`<img src="/assets/${cover}"/>`).length, 3, home)
 			assert.ok(beta.includes('href="/n/alpha"'), beta)
 
 			assert.equal(

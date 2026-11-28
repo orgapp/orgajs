@@ -370,7 +370,8 @@ export function createCustomSiteProvider({
 		async scanOne(relativePath, options = {}) {
 			if (!(await exists(path.join(contentDir, relativePath)))) return null
 			const doc = await read(relativePath, options)
-			return drafts || !doc.draft ? doc : null
+			const keep = (drafts || !doc.draft) && (options.filter?.(doc) ?? true)
+			return keep ? doc : null
 		}
 	}
 

@@ -226,8 +226,35 @@ export default layouts;
 				([key]) => /^[A-Za-z_$][\w$]*$/.test(key) && key !== 'default'
 			)
 		)
+		// Asset keywords the page sets on an `.org` file resolve from that file,
+		// as its own keywords and its `getPages()` entry's do.
+		/** @type {string[]} */
+		const assets = []
+		/** @type {Record<string, string>} */
+		const assetNames = {}
+		if (org) {
+			for (const key of assetKeywords) {
+				const src = data[key]
+				if (!isLocalPath(src)) continue
+				const file = src.startsWith('/')
+					? src
+					: path.resolve(path.dirname(org), src)
+				assetNames[key] = `__asset${assets.length}`
+				assets.push(
+					`import __asset${assets.length} from ${JSON.stringify(file)}`
+				)
+			}
+		}
+		const value = (/** @type {string} */ key) =>
+			assetNames[key] ?? JSON.stringify(data[key])
+		const props = [
+			...Object.keys(data).map((key) => `${key}: ${value(key)}`),
+			`slug: ${JSON.stringify(slug)}`,
+			`entry: __getPage(${JSON.stringify(slug)})`
+		]
 		// Local names start with `__`, so the page's `data` can export any other.
 		return [
+			...assets,
 			`import { createElement as __h } from 'react'`,
 			`import __View from ${JSON.stringify(view)}`,
 			`import { getPage as __getPage } from '${contentModuleId}'`,
@@ -238,10 +265,8 @@ export default layouts;
 					]
 				: []),
 			`export * from ${source}`,
-			...Object.entries(data).map(
-				([key, value]) => `export const ${key} = ${JSON.stringify(value)}`
-			),
-			`const __props = { ...${JSON.stringify(data)}, slug: ${JSON.stringify(slug)}, entry: __getPage(${JSON.stringify(slug)}) }`,
+			...Object.keys(data).map((key) => `export const ${key} = ${value(key)}`),
+			`const __props = { ${props.join(', ')} }`,
 			org
 				? `const { default: __default, ...__exports } = __org
 export default (props) => __h(__View, { ...__exports, ...__props, ...props }, __h(__Content, { components: { ...__components } }))`

@@ -193,11 +193,13 @@ export default {
 			extend: (doc: Doc) => ({ words: countWords(doc.source) })
 		})
 		const beta = await ctx.scanOne('deep/beta.org')
+		const hidden = await ctx.scanOne('deep/beta.org', { filter: () => false })
+		if (hidden) throw new Error('scanOne ignored filter')
 		return {
 			pages: [
 				{ route: '/', view: 'views/Home.tsx', data: { title: 'Home' } },
 				...notes.map((org: Doc) => ({ route: '/n/' + org.slug, org })),
-				{ route: '/custom/nested/b/', org: beta }
+				{ route: '/custom/nested/b/', org: beta, data: { image: '../notes/cover.png' } }
 			],
 			endpoints: [{ route: '/feed.json', module: 'feed.json.ts' }],
 			collections: { notes: [...notes, beta] }
