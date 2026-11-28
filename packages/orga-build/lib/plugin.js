@@ -74,7 +74,7 @@ export function orgaBuildPlugin({
 			root,
 			rehypePlugins,
 			assetKeywords,
-			resolveLink: provider?.resolveLinkSync,
+			resolveLink: provider?.resolveLinkSync?.bind(provider),
 			// A custom site names views with `#+layout:`, not modules to import.
 			stripLayoutKeyword: provider?.mode === 'custom'
 		}),

@@ -1,3 +1,4 @@
+/** @import { ResolvedSite, SiteProvider } from '../site.js' */
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -61,37 +62,53 @@ export default function Page() {
 }
 
 /**
- * A provider that mounts org files at routes their paths do not mirror.
- * @param {string} dir
- * @param {Record<string, string>} routes - Slug to file, relative to `dir`
- * @returns {import('../site.js').SiteProvider}
+ * A provider that mounts org files at routes their paths do not mirror. A
+ * class, so its methods depend on being called on the provider.
  */
-export function mountedProvider(dir, routes) {
-	const pages = Object.fromEntries(
-		Object.entries(routes).map(([slug, file]) => [
-			slug,
-			{ dataPath: path.join(dir, file), data: {} }
-		])
-	)
-	const slugs = new Map(
-		Object.entries(pages).map(([slug, page]) => [page.dataPath, slug])
-	)
-	return {
-		mode: 'custom',
-		watchDirs: [dir],
-		async resolve() {
-			return {
-				pages,
-				endpoints: {},
-				layouts: {},
-				components: null,
-				entries: []
-			}
-		},
-		invalidate() {},
-		resolveLinkSync(filePath, href) {
-			const target = path.resolve(path.dirname(filePath), decodeURI(href))
-			return slugs.get(target) ?? null
+export class MountedProvider {
+	/** @type {'custom'} */
+	mode = 'custom'
+	/** @type {SiteProvider['resolveLinkSync']} */
+	resolveLinkSync = this.resolveLink
+	/**
+	 * @param {string} dir
+	 * @param {Record<string, string>} routes - Slug to file, relative to `dir`
+	 */
+	constructor(dir, routes) {
+		/** @type {string[]} */
+		this.watchDirs = [dir]
+		/** @type {ResolvedSite['pages']} */
+		this.pages = Object.fromEntries(
+			Object.entries(routes).map(([slug, file]) => [
+				slug,
+				{ dataPath: path.join(dir, file), data: {} }
+			])
+		)
+		/** @type {Map<string, string>} */
+		this.slugs = new Map(
+			Object.entries(this.pages).map(([slug, page]) => [page.dataPath, slug])
+		)
+	}
+
+	/** @returns {Promise<ResolvedSite>} */
+	async resolve() {
+		return {
+			pages: this.pages,
+			endpoints: {},
+			layouts: {},
+			components: null,
+			entries: []
 		}
+	}
+
+	invalidate() {}
+
+	/**
+	 * @param {string} filePath
+	 * @param {string} href
+	 */
+	resolveLink(filePath, href) {
+		const target = path.resolve(path.dirname(filePath), decodeURI(href))
+		return this.slugs.get(target) ?? null
 	}
 }

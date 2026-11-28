@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { orgaBuildPlugin } from '../plugin.js'
-import { mountedProvider, writeIslandFixture } from './fixtures.js'
+import { MountedProvider, writeIslandFixture } from './fixtures.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -326,7 +326,7 @@ export default function List() {
 			},
 			{
 				htmlPath: path.join(dir, 'shell.html'),
-				provider: mountedProvider(dir, {
+				provider: new MountedProvider(dir, {
 					'/a': 'alpha.org',
 					'/custom/b': 'beta.org'
 				})

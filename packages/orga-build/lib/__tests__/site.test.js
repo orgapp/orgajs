@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createBuilder } from 'vite'
 import { orgaBuildPlugin } from '../plugin.js'
-import { mountedProvider } from './fixtures.js'
+import { MountedProvider } from './fixtures.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -41,7 +41,7 @@ describe('site provider', () => {
 					plugins: orgaBuildPlugin({
 						root: dir,
 						htmlPath: path.join(dir, 'shell.html'),
-						provider: mountedProvider(dir, {
+						provider: new MountedProvider(dir, {
 							'/a': 'notes/alpha.org',
 							'/custom/b': 'notes/beta.org'
 						})
