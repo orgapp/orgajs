@@ -13,9 +13,9 @@ import path from 'node:path'
  * @property {string[]} [assetKeywords] - Org keywords holding local file paths, imported as assets, e.g. `['image']`
  * @property {string | undefined} [site] - Absolute URL the site is served from, e.g. `https://example.com`
  * @property {import('./site.js').SiteProvider} [provider] - Where routes and content come from; file-based routing over `root` when not given
- * @property {string} [htmlPath] - HTML shell to use instead of `<project root>/index.html`
- * @property {string} [cacheDir] - Where Vite's cache and the server bundle go, instead of under the project root
- * @property {string} [publicDir] - Vite's `publicDir`, instead of `<project root>/public`
+ * @property {string | undefined} [htmlPath] - HTML shell to use instead of `<project root>/index.html`
+ * @property {string | undefined} [cacheDir] - Where Vite's cache and the server bundle go, instead of under the project root
+ * @property {string | undefined} [publicDir] - Vite's `publicDir`, instead of `<project root>/public`
  */
 
 /** @type {Config} */
@@ -66,14 +66,23 @@ export async function loadConfig(...files) {
 
 	result.root = resolveConfigPath(result.root)
 	result.outDir = resolveConfigPath(result.outDir)
-	const styles = result.styles
-	result.styles = Array.isArray(styles)
-		? styles
-				.filter((v) => typeof v === 'string')
-				.map((v) => '/' + v.replace(/^\/+/, ''))
-		: []
+	result.styles = normalizeStyles(result.styles)
 	return {
 		config: result,
 		projectRoot: configPath ? path.dirname(configPath) : cwd
 	}
+}
+
+/**
+ * Stylesheet paths as URLs from the Vite root: `design/a.css` and
+ * `./design/a.css` both become `/design/a.css`.
+ * @param {unknown} styles
+ * @returns {string[]}
+ */
+export function normalizeStyles(styles) {
+	return Array.isArray(styles)
+		? styles
+				.filter((v) => typeof v === 'string')
+				.map((v) => `/${v.replace(/^(\.?\/)+/, '')}`)
+		: []
 }

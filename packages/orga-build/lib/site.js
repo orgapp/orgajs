@@ -1,6 +1,10 @@
+import { execFile, spawn } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { globby } from 'globby'
 import { getSettings } from 'orga'
 import { loadConfigFromFile } from 'vite'
@@ -11,7 +15,7 @@ import {
 	isDraft,
 	setup
 } from './files.js'
-import { exists } from './fs.js'
+import { ensureDir, exists } from './fs.js'
 import { realpath } from './util.js'
 
 /**
@@ -517,4 +521,154 @@ export function createCustomSiteProvider({
  */
 function normalizeRoute(route) {
 	return `/${route.replace(/^\/+|\/+$/g, '')}`
+}
+
+// --- `--site`: where a site's folder comes from ---
+
+const execFileAsync = promisify(execFile)
+
+/**
+ * Where orga-build keeps cloned sites and the Vite caches of `--site` runs:
+ * `$XDG_CACHE_HOME/orga-build`, or `~/.cache/orga-build`.
+ */
+export function getCacheRoot() {
+	return path.join(
+		process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'),
+		'orga-build'
+	)
+}
+
+/**
+ * The folder a `--site` value names. A local path is used as it is. A git
+ * repository (`github:owner/repo[#ref]`, or an `https://`, `ssh://`, `git@`
+ * or `file://` URL with an optional `#ref`) is shallow-cloned once into
+ * `<cache root>/sites/`, through `git`, so private repositories work with the
+ * credentials `git` has. `refresh` fetches the ref again into an existing
+ * clone. A clone whose `package.json` needs more than orga-build and React
+ * gets its dependencies installed, once per commit.
+ *
+ * @param {string} siteSpec
+ * @param {{ refresh?: boolean | undefined }} [options]
+ * @returns {Promise<{ siteDir: string, remote: boolean }>}
+ */
+export async function resolveSiteSource(siteSpec, { refresh = false } = {}) {
+	const remote = parseRemoteSite(siteSpec)
+	if (!remote) {
+		const siteDir = path.resolve(siteSpec)
+		const stat = await fs.stat(siteDir).catch(() => null)
+		if (!stat?.isDirectory()) {
+			throw new Error(`orga-build: --site folder not found: ${siteDir}`)
+		}
+		return { siteDir, remote: false }
+	}
+
+	const key = hash(`${remote.url}#${remote.ref ?? ''}`)
+	const siteDir = path.join(getCacheRoot(), 'sites', `${remote.name}-${key}`)
+	if (!(await exists(path.join(siteDir, '.git')))) {
+		await ensureDir(path.dirname(siteDir))
+		const branch = remote.ref ? ['--branch', remote.ref] : []
+		await git(['clone', '--depth', '1', ...branch, remote.url, siteDir])
+	} else if (refresh) {
+		await git([
+			'-C',
+			siteDir,
+			'fetch',
+			'--depth',
+			'1',
+			'origin',
+			remote.ref ?? 'HEAD'
+		])
+		await git(['-C', siteDir, 'reset', '--hard', 'FETCH_HEAD'])
+	}
+	await installSiteDependencies(siteDir)
+	return { siteDir, remote: true }
+}
+
+/**
+ * @param {string} siteSpec
+ * @returns {{ url: string, ref: string | undefined, name: string } | null}
+ */
+function parseRemoteSite(siteSpec) {
+	const hashAt = siteSpec.lastIndexOf('#')
+	const base = hashAt === -1 ? siteSpec : siteSpec.slice(0, hashAt)
+	const ref =
+		hashAt === -1 ? undefined : siteSpec.slice(hashAt + 1) || undefined
+	let url
+	if (base.startsWith('github:')) {
+		url = `https://github.com/${base.slice('github:'.length).replace(/\/+$/, '')}.git`
+	} else if (/^(https?:\/\/|ssh:\/\/|file:\/\/|git@)/.test(base)) {
+		url = base
+	} else {
+		return null
+	}
+	const name =
+		path.basename(url.replace(/\/+$/, ''), '.git').replace(/[^\w.-]+/g, '-') ||
+		'site'
+	return { url, ref, name }
+}
+
+/** Packages orga-build brings, which a site need not install. */
+const providedPackages = new Set(['orga-build', 'react', 'react-dom'])
+
+/**
+ * Install a cloned site's dependencies with its package manager, unless it
+ * declares none beyond `providedPackages` or they are installed for its
+ * current commit already (recorded in `node_modules/.orga-site-sha`).
+ * @param {string} siteDir
+ */
+async function installSiteDependencies(siteDir) {
+	const manifest = path.join(siteDir, 'package.json')
+	if (!(await exists(manifest))) return
+	const pkg = JSON.parse(await fs.readFile(manifest, 'utf-8'))
+	const needed = [
+		...Object.keys(pkg.dependencies ?? {}),
+		...Object.keys(pkg.devDependencies ?? {})
+	].filter((name) => !providedPackages.has(name))
+	if (needed.length === 0) return
+
+	const { stdout } = await git(['-C', siteDir, 'rev-parse', 'HEAD'])
+	const sha = stdout.trim()
+	const stamp = path.join(siteDir, 'node_modules', '.orga-site-sha')
+	const installed = await fs.readFile(stamp, 'utf-8').catch(() => '')
+	if (installed.trim() === sha) return
+
+	const has = (/** @type {string} */ file) => exists(path.join(siteDir, file))
+	const manager =
+		(await has('bun.lock')) || (await has('bun.lockb'))
+			? 'bun'
+			: (await has('pnpm-lock.yaml'))
+				? 'pnpm'
+				: 'npm'
+	await new Promise((resolve, reject) => {
+		// Progress goes to stderr, so a build's stdout stays its own.
+		spawn(manager, ['install'], {
+			cwd: siteDir,
+			stdio: ['ignore', process.stderr, process.stderr]
+		})
+			.on('error', reject)
+			.on('exit', (code) =>
+				code === 0
+					? resolve(undefined)
+					: reject(
+							new Error(
+								`orga-build: \`${manager} install\` failed in ${siteDir} (exit code ${code})`
+							)
+						)
+			)
+	})
+	await ensureDir(path.dirname(stamp))
+	await fs.writeFile(stamp, sha)
+}
+
+/** @param {string[]} args */
+function git(args) {
+	return execFileAsync('git', args)
+}
+
+/**
+ * A short, stable name for a key.
+ * @param {string} value
+ */
+export function hash(value) {
+	return crypto.createHash('sha1').update(value).digest('hex').slice(0, 12)
 }
