@@ -175,7 +175,8 @@ function sharePending(fn) {
  *
  * @typedef {Object} SitePageDefinition
  * @property {string} route - URL path, e.g. `/writing/portal`
- * @property {OrgDoc} [org] - The file passed to the view as `children`
+ * @property {OrgDoc | null} [org] - The file passed to the view as `children`.
+ *   Null is no file, so what `ctx.scanOne()` returns goes here as it is.
  * @property {string} [view] - A name in `views`, `'plain'` for orga-build's
  *   readable fallback, or a module path relative to the site folder. An
  *   `.org` file's `#+layout: <name>` takes precedence; without either,

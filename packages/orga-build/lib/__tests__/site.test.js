@@ -234,6 +234,24 @@ describe('site provider', () => {
 		)
 	})
 
+	test('renders a page whose file is missing as its view alone', async () => {
+		const dir = path.join(__dirname, 'fixtures-site-missing')
+		const provider = createCustomSiteProvider({
+			siteDef: defineSite({
+				async resolve(ctx) {
+					// null, as there is no such file.
+					const intro = await ctx.scanOne('intro.org')
+					return { pages: [{ route: '/', view: 'Home.tsx', org: intro }] }
+				}
+			}),
+			siteDir: dir,
+			contentDir: dir
+		})
+		const { pages } = await provider.resolve()
+		assert.equal(pages['/'].dataPath, path.join(dir, 'Home.tsx'))
+		assert.equal(pages['/'].view, path.join(dir, 'Home.tsx'))
+	})
+
 	test('rejects a collection listing a file no page renders', async () => {
 		const { base, content, site } = await writeSiteFixture()
 		try {
