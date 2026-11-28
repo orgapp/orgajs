@@ -114,11 +114,15 @@ export function pluginFactory({
 			provider.invalidate()
 			// The generated modules list files by path, so regenerate them all:
 			// otherwise added pages are missing and deleted layouts stay imported.
+			// Links resolved through the provider's route table are compiled into
+			// `.org` modules, so they go stale when routes change too.
+			const routedLinks = Boolean(provider.resolveLinkSync)
 			const { moduleGraph } = this.environment
 			for (const [id, module] of moduleGraph.idToModuleMap) {
 				if (
 					id === contentModuleIdResolved ||
-					id.startsWith(magicModulePrefix)
+					id.startsWith(magicModulePrefix) ||
+					(routedLinks && module.file?.endsWith('.org'))
 				) {
 					moduleGraph.invalidateModule(module)
 				}

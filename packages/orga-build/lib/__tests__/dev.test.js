@@ -517,6 +517,9 @@ export default function List() {
 			)
 			await until('n/gamma', (html) => html.includes('fresh note'))
 			await until('', (html) => html.includes('<a href="/n/gamma">Gamma</a>'))
+			// A link to a file with no page points at it once it has one.
+			await fs.writeFile(path.join(content, 'notes', 'missing.org'), 'found\n')
+			await until('n/alpha', (html) => html.includes('href="/n/missing"'))
 
 			await fs.writeFile(
 				path.join(content, 'deep', 'beta.org'),
