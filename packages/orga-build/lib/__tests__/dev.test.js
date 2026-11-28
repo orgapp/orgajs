@@ -567,8 +567,8 @@ export default function List() {
 		// Quiet, as other tests are, and the definition's to edit.
 		await edit(
 			definition,
-			'export default {',
-			"export default {\n\tvitePlugins: [{ name: 'quiet', config: () => ({ logLevel: 'silent' }) }],"
+			'export default defineSite({',
+			"export default defineSite({\n\tvitePlugins: [{ name: 'quiet', config: () => ({ logLevel: 'silent' }) }],"
 		)
 		process.env.XDG_CACHE_HOME = path.join(base, 'xdg')
 		const before = await listFiles(content)

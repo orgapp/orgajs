@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { globby } from 'globby'
 import { getSettings } from 'orga'
-import { loadConfigFromFile } from 'vite'
+import { runnerImport } from 'vite'
 import {
 	getContentId,
 	getContentPath,
@@ -264,23 +264,35 @@ export async function loadSiteDefinition(siteDir, command = 'build') {
 			`orga-build: no site definition in ${siteDir}, expected one of ${siteFiles.join(', ')}`
 		)
 	}
-	const loaded = await loadConfigFromFile(
-		{ command, mode: command === 'serve' ? 'development' : 'production' },
-		file,
-		siteDir,
-		'silent',
-		undefined,
-		'runner'
-	)
-	const siteDef = /** @type {SiteDefinition | undefined} */ (
-		/** @type {unknown} */ (loaded?.config)
-	)
+	const { module, dependencies } = await runnerImport(file, {
+		root: siteDir,
+		mode: command === 'serve' ? 'development' : 'production',
+		logLevel: 'silent',
+		plugins: [selfPlugin]
+	})
+	const siteDef = /** @type {{ default?: SiteDefinition }} */ (module).default
 	if (typeof siteDef?.resolve !== 'function') {
 		throw new Error(
 			`orga-build: ${file} must default-export defineSite({ resolve(ctx) { ... } })`
 		)
 	}
-	return { siteDef, file, dependencies: loaded?.dependencies ?? [] }
+	return { siteDef, file, dependencies }
+}
+
+const orgaBuildEntry = fileURLToPath(new URL('../index.js', import.meta.url))
+
+/**
+ * Resolves `orga-build` in a site definition to the orga-build loading it,
+ * so `import { defineSite } from 'orga-build'` works in a site with no
+ * `node_modules`, as a cloned site skipping installation is.
+ * @type {import('vite').Plugin}
+ */
+const selfPlugin = {
+	name: 'orga-build:self',
+	enforce: 'pre',
+	resolveId(id) {
+		if (id === 'orga-build') return orgaBuildEntry
+	}
 }
 
 /** orga-build's readable view, for pages no site view renders. */
