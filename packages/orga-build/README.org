@@ -103,7 +103,25 @@ npm install orga-build
 orga-build dev            # dev server with live reload
 orga-build                # build the static site into outDir
 orga-build --outDir dist  # override outDir (also -o)
+orga-build --port 4000    # dev server port (also -p; default 3000)
+orga-build --site-url https://example.com  # override site
 #+end_src
+
+** A site apart from its content
+
+=--site= renders a folder of =.org= files with a site kept somewhere else: a folder whose =orga.site.ts= default-exports =defineSite({ ... })=. Nothing is written into the content folder.
+
+#+begin_src bash
+orga-build dev ~/org/site --site ~/code/my-site
+orga-build build ~/org/site --site github:me/my-site#main -o .out
+#+end_src
+
+- The content folder is the first argument after =dev= or =build= (default: the current folder).
+- =--site= (also =-s=) is a local folder, used as it is, or a git repository: =github:owner/repo[#ref]=, or an =https://=, =ssh://=, =git@= or =file://= URL with an optional =#ref= (a branch or tag). A repository is shallow-cloned with =git=, so private ones work with your git credentials, into =~/.cache/orga-build/sites/= (=$XDG_CACHE_HOME= if set) and reused after that. =--refresh= fetches the ref again.
+- A cloned site whose =package.json= needs more than =orga-build=, =react= and =react-dom= gets its dependencies installed with =bun=, =pnpm= or =npm= (from its lockfile), once per commit. A local folder is never installed into.
+- The output goes to =.out= in the current folder unless =-o= is given; Vite's cache goes under =~/.cache/orga-build/cache/=.
+- =orga.config.js= is not read. The site definition carries =styles=, =html=, =publicDir=, =rehypePlugins=, =vitePlugins=, =assetKeywords=, =containerClass= and =site= (=--site-url= overrides it).
+- In dev, editing =orga.site.ts= or a file it imports restarts the server.
 
 * Configuration
 

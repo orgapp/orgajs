@@ -8,6 +8,7 @@ import { createServer } from 'vite'
 import { orgaBuildPlugin } from '../plugin.js'
 import { serve } from '../serve.js'
 import { createCustomSiteProvider, loadSiteDefinition } from '../site.js'
+import { serveSite } from '../site-command.js'
 import {
 	counterComponent,
 	listFiles,
@@ -543,6 +544,85 @@ export default function List() {
 			])
 		} finally {
 			await server.close()
+			await fs.rm(base, { recursive: true, force: true })
+		}
+	})
+
+	test('restarts a --site site when orga.site.ts or a file it imports changes', async (t) => {
+		t.mock.method(console, 'warn', () => {})
+		const { base, content, site } = await writeSiteFixture()
+		const definition = path.join(site, 'orga.site.ts')
+		const words = path.join(site, 'lib', 'words.ts')
+		/**
+		 * Rewrites a site file.
+		 * @param {string} file
+		 * @param {string} from
+		 * @param {string} to
+		 */
+		const edit = async (file, from, to) => {
+			const text = await fs.readFile(file, 'utf-8')
+			assert.ok(text.includes(from), from)
+			await fs.writeFile(file, text.replace(from, to))
+		}
+		// Quiet, as other tests are, and the definition's to edit.
+		await edit(
+			definition,
+			'export default defineSite({',
+			"export default defineSite({\n\tvitePlugins: [{ name: 'quiet', config: () => ({ logLevel: 'silent' }) }],"
+		)
+		process.env.XDG_CACHE_HOME = path.join(base, 'xdg')
+		const before = await listFiles(content)
+		const handle = await serveSite({
+			site,
+			contentDir: content,
+			outDir: path.join(base, 'out'),
+			port: 5191
+		})
+		const url = new URL(handle.server.resolvedUrls?.local[0] ?? '')
+		/**
+		 * Polls `/` until `check` passes; the server may be restarting.
+		 * @param {(html: string) => boolean} check
+		 */
+		const until = async (check) => {
+			let html = ''
+			for (let i = 0; i < 100; i++) {
+				html = await fetch(url, { headers: { accept: 'text/html' } })
+					.then((response) => response.text())
+					.catch(() => '')
+				if (check(html)) return
+				await new Promise((resolve) => setTimeout(resolve, 100))
+			}
+			assert.fail(html)
+		}
+		try {
+			await until((html) => html.includes('<title>Home</title>'))
+
+			await edit(definition, "title: 'Home'", "title: 'Home 2'")
+			await until((html) => html.includes('<title>Home 2</title>'))
+			// Only the definition imports `words.ts`: a restart is what picks it up.
+			await edit(words, 'text.split', '42 || text.split')
+			await until((html) => html.includes('<span>42<!-- --> words</span>'))
+
+			// A definition that fails to load leaves the server running.
+			await fs.writeFile(definition, 'export default {')
+			await new Promise((resolve) => setTimeout(resolve, 500))
+			await until((html) => html.includes('<title>Home 2</title>'))
+			await fs.writeFile(
+				definition,
+				`export default {
+	vitePlugins: [{ name: 'quiet', config: () => ({ logLevel: 'silent' }) }],
+	resolve: () => ({ pages: [{ route: '/', view: 'views/Standalone.tsx' }] })
+}`
+			)
+			await until((html) => html.includes('data-view="standalone"'))
+			assert.equal(
+				new URL(handle.server.resolvedUrls?.local[0] ?? '').port,
+				url.port
+			)
+			assert.deepEqual(await listFiles(content), before)
+		} finally {
+			await handle.close()
+			delete process.env.XDG_CACHE_HOME
 			await fs.rm(base, { recursive: true, force: true })
 		}
 	})

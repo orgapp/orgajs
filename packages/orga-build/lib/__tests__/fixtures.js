@@ -178,12 +178,14 @@ export async function writeSiteFixture() {
 			'#+title: Beta\n#+layout: standalone\n\n* Details\n\n[[../notes/alpha.org][alpha]]\n',
 		'site/index.html':
 			'<!doctype html><html><head><title>%orga.title%</title><meta property="og:image" content="%orga.image%"></head><body><div id="root"></div></body></html>',
-		// TypeScript importing a relative helper, with no package.json.
-		'site/orga.site.ts': `import { countWords } from './lib/words'
+		// TypeScript importing orga-build, which it has no install of, and a
+		// relative helper.
+		'site/orga.site.ts': `import { defineSite } from 'orga-build'
+import { countWords } from './lib/words'
 
 type Doc = { relativePath: string; slug: string; source: string }
 
-export default {
+export default defineSite({
 	views: {
 		default: 'views/Post.tsx',
 		standalone: 'views/Standalone.tsx'
@@ -205,7 +207,7 @@ export default {
 			collections: { notes: [...notes, beta] }
 		}
 	}
-}
+})
 `,
 		'site/lib/words.ts':
 			'export const countWords = (text: string): number => text.split(/\\s+/).filter(Boolean).length\n',
