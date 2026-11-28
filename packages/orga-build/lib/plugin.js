@@ -198,6 +198,15 @@ function configPlugin({ root, outDir, cacheDir, publicDir }) {
 			const isBuild = command === 'build'
 			const localReact = hasLocalReact(viteRoot)
 			const contentDir = path.relative(viteRoot, root).split(path.sep).join('/')
+			// `@vitejs/plugin-react` asks Vite to pre-bundle React, which Vite
+			// resolves from its root. With no React there, each entry only logs
+			// "Failed to resolve dependency"; `reactFallbackPlugin` finds React
+			// as it is imported.
+			if (!localReact && config.optimizeDeps?.include) {
+				config.optimizeDeps.include = config.optimizeDeps.include.filter(
+					(id) => !reactSpecifier.test(id)
+				)
+			}
 			return {
 				...(cacheDir ? { cacheDir: path.resolve(cacheDir, 'vite') } : {}),
 				...(publicDir ? { publicDir } : {}),

@@ -16,6 +16,7 @@ import {
 	MountedProvider,
 	quiet,
 	readHeadings,
+	recordLogs,
 	writeIslandFixture,
 	writeSiteFixture,
 	writeZeroDepFixture
@@ -427,12 +428,13 @@ export default function List() {
 			'index.org': '#+jsx: <b>{1 + 1}</b>\n\n#+jsx: <Counter start={1} />\n',
 			'_components.tsx': counterComponent
 		})
+		const logs = recordLogs()
 		const server = await serve(
 			{
 				root: content,
 				outDir: path.join(base, 'out'),
 				cacheDir: path.join(base, 'cache'),
-				vitePlugins: [quiet],
+				vitePlugins: [logs],
 				containerClass: []
 			},
 			5189,
@@ -458,6 +460,11 @@ export default function List() {
 			for (const [, id] of imports) {
 				assert.equal((await fetch(new URL(id, url))).status, 200, id)
 			}
+			// Vite is not asked to pre-bundle a React the project does not have.
+			assert.deepEqual(
+				logs.messages.filter((m) => m.includes('Failed to resolve')),
+				[]
+			)
 
 			await fs.writeFile(path.join(content, 'new.org'), 'fresh page\n')
 			let page = await get('new')
