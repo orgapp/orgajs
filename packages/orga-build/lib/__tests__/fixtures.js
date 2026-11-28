@@ -128,6 +128,16 @@ export async function listFiles(dir) {
 	return (await fs.readdir(dir, { recursive: true })).sort()
 }
 
+/** An island component, for `_components.tsx`. */
+export const counterComponent = `'use client'
+import { useState } from 'react'
+
+export function Counter({ start }: { start: number }) {
+	const [count, setCount] = useState(start)
+	return <button onClick={() => setCount(count + 1)}>{count}</button>
+}
+`
+
 /**
  * Content and a project root in a fresh temporary folder, apart from each
  * other and from any `node_modules`, as `.org` files on their own are.

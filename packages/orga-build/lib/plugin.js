@@ -148,14 +148,17 @@ const reactSpecifier = /^react(-dom)?(\/|$)/
 const reactFallbackPrefix = '\0orga-build:react/'
 
 /**
- * Serves React to the dev server's SSR environment from orga-build's own
- * install when the site has none, e.g. `.org` files with no `node_modules`.
+ * Serves React from orga-build's own install to the dev server when the site
+ * has none, e.g. `.org` files with no `node_modules`. (A build aliases React
+ * to orga-build's for every site.)
  *
- * Each React import becomes an ESM shim that `require`s the package from
- * orga-build. Vite cannot externalize React here (it resolves externals from
- * the importer, where there is no React) and an absolute path to it is run
- * inline, where its CommonJS has no `require`. So `configPlugin` stops
- * externalizing React and this plugin takes over its imports.
+ * In the browser, React resolves as if orga-build imported it, so Vite
+ * pre-bundles it as usual. On the server, each React import becomes an ESM
+ * shim that `require`s the package from orga-build. Vite cannot externalize
+ * React there (it resolves externals from the importer, where there is no
+ * React) and an absolute path to it is run inline, where its CommonJS has no
+ * `require`. So `configPlugin` stops externalizing React and this plugin
+ * takes over its imports.
  *
  * @returns {import('vite').Plugin}
  */
@@ -168,13 +171,9 @@ function reactFallbackPlugin() {
 			enabled = config.command === 'serve' && !hasLocalReact(config.root)
 		},
 		resolveId(id) {
-			if (
-				enabled &&
-				this.environment.name === 'ssr' &&
-				reactSpecifier.test(id)
-			) {
-				return reactFallbackPrefix + id
-			}
+			if (!enabled || !reactSpecifier.test(id)) return
+			if (this.environment.name === 'ssr') return reactFallbackPrefix + id
+			return this.resolve(id, ssrEntry, { skipSelf: true })
 		},
 		load(id) {
 			if (!id.startsWith(reactFallbackPrefix)) return

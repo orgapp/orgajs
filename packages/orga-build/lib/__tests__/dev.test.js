@@ -8,6 +8,7 @@ import { createServer } from 'vite'
 import { orgaBuildPlugin } from '../plugin.js'
 import { serve } from '../serve.js'
 import {
+	counterComponent,
 	listFiles,
 	MountedProvider,
 	quiet,
@@ -400,7 +401,8 @@ export default function List() {
 
 	test('serves content with no React installed, writing nothing into it', async () => {
 		const { base, content, project } = await writeZeroDepFixture({
-			'index.org': '#+title: Home\n\n#+jsx: <b>{1 + 1}</b>\n'
+			'index.org': '#+jsx: <b>{1 + 1}</b>\n\n#+jsx: <Counter start={1} />\n',
+			'_components.tsx': counterComponent
 		})
 		const server = await serve(
 			{
@@ -424,6 +426,15 @@ export default function List() {
 			const home = await get('')
 			assert.equal(home.status, 200, home.html)
 			assert.ok(home.html.includes('<b>2</b>'), home.html)
+			// The browser loads the island and the React it imports.
+			const island = home.html.match(/<orga-island [^>]*src="([^"]+)"/)?.[1]
+			const module = await fetch(new URL(island ?? '', url))
+			assert.equal(module.status, 200, island)
+			const imports = [...(await module.text()).matchAll(/from "(\/[^"]+)"/g)]
+			assert.ok(imports.some(([, id]) => id.includes('react')))
+			for (const [, id] of imports) {
+				assert.equal((await fetch(new URL(id, url))).status, 200, id)
+			}
 
 			await fs.writeFile(path.join(content, 'new.org'), 'fresh page\n')
 			let page = await get('new')
@@ -433,7 +444,11 @@ export default function List() {
 			}
 			assert.ok(page.html.includes('fresh page'), page.html)
 
-			assert.deepEqual(await listFiles(content), ['index.org', 'new.org'])
+			assert.deepEqual(await listFiles(content), [
+				'_components.tsx',
+				'index.org',
+				'new.org'
+			])
 			assert.deepEqual(await listFiles(project), [])
 		} finally {
 			await server.close()

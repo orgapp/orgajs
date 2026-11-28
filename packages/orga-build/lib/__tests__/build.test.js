@@ -8,6 +8,7 @@ import { build } from '../build.js'
 import { renderPageHtml } from '../html.js'
 import { orgaBuildPlugin } from '../plugin.js'
 import {
+	counterComponent,
 	listFiles,
 	quiet,
 	writeIslandFixture,
@@ -922,7 +923,9 @@ export function GET() {
 
 	test('builds content with no React installed, writing nothing into it', async () => {
 		const { base, content, project } = await writeZeroDepFixture({
-			'index.org': '#+title: Home\n\n#+jsx: <b>{1 + 1}</b>\n\n[[./pic.png]]\n',
+			'index.org':
+				'#+jsx: <b>{1 + 1}</b>\n\n#+jsx: <Counter start={1} />\n\n[[./pic.png]]\n',
+			'_components.tsx': counterComponent,
 			// Larger than Vite's inline limit, so it is emitted as a file.
 			'pic.png': Buffer.alloc(8192, 1)
 		})
@@ -942,7 +945,13 @@ export function GET() {
 			assert.ok(html.includes('<b>2</b>'), html)
 			const src = html.match(/<img src="([^"]+)"/)?.[1] ?? ''
 			await fs.access(path.join(out, src))
-			assert.deepEqual(await listFiles(content), ['index.org', 'pic.png'])
+			const island = html.match(/<orga-island [^>]*src="([^"]+)"/)?.[1] ?? ''
+			await fs.access(path.join(out, island))
+			assert.deepEqual(await listFiles(content), [
+				'_components.tsx',
+				'index.org',
+				'pic.png'
+			])
 			assert.deepEqual(await listFiles(project), [])
 		} finally {
 			await fs.rm(base, { recursive: true, force: true })
