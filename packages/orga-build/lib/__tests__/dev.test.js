@@ -7,12 +7,14 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { orgaBuildPlugin } from '../plugin.js'
 import { serve } from '../serve.js'
+import { createCustomSiteProvider, loadSiteDefinition } from '../site.js'
 import {
 	counterComponent,
 	listFiles,
 	MountedProvider,
 	quiet,
 	writeIslandFixture,
+	writeSiteFixture,
 	writeZeroDepFixture
 } from './fixtures.js'
 
@@ -450,6 +452,95 @@ export default function List() {
 				'new.org'
 			])
 			assert.deepEqual(await listFiles(project), [])
+		} finally {
+			await server.close()
+			await fs.rm(base, { recursive: true, force: true })
+		}
+	})
+
+	test('serves and watches a defineSite site apart from its content', async (t) => {
+		t.mock.method(console, 'warn', () => {})
+		const { base, content, site } = await writeSiteFixture()
+		const { siteDef } = await loadSiteDefinition(site, 'serve')
+		const server = await serve(
+			{
+				root: content,
+				outDir: path.join(base, 'out'),
+				cacheDir: path.join(base, 'cache'),
+				assetKeywords: ['image'],
+				provider: createCustomSiteProvider({
+					siteDef,
+					siteDir: site,
+					contentDir: content,
+					drafts: true
+				}),
+				vitePlugins: [quiet],
+				containerClass: []
+			},
+			5190,
+			site
+		)
+		const url = new URL(server.resolvedUrls?.local[0] ?? '')
+		const get = async (page = '') => {
+			const response = await fetch(new URL(page, url), {
+				headers: { accept: 'text/html' }
+			})
+			return { status: response.status, html: await response.text() }
+		}
+		/**
+		 * @param {string} page
+		 * @param {(html: string, status: number) => boolean} check
+		 */
+		const until = async (page, check) => {
+			let last = await get(page)
+			for (let i = 0; i < 50 && !check(last.html, last.status); i++) {
+				await new Promise((resolve) => setTimeout(resolve, 100))
+				last = await get(page)
+			}
+			assert.ok(check(last.html, last.status), `/${page}: ${last.html}`)
+		}
+		try {
+			const home = await get()
+			assert.equal(home.status, 200, home.html)
+			assert.ok(home.html.includes('<title>Home</title>'), home.html)
+			assert.ok(home.html.includes('Draft'), 'drafts are previewed')
+			const alpha = await get('n/alpha')
+			assert.ok(alpha.html.includes('data-view="post"'), alpha.html)
+			assert.ok(alpha.html.includes('href="/custom/nested/b#details"'))
+			const beta = await get('custom/nested/b')
+			assert.ok(beta.html.includes('data-view="standalone"'), beta.html)
+			assert.equal((await get('notes/alpha')).status, 404)
+
+			await fs.writeFile(
+				path.join(content, 'notes', 'gamma.org'),
+				'#+title: Gamma\n\nfresh note\n'
+			)
+			await until('n/gamma', (html) => html.includes('fresh note'))
+			await until('', (html) => html.includes('<a href="/n/gamma">Gamma</a>'))
+			// A link to a file with no page points at it once it has one.
+			await fs.writeFile(path.join(content, 'notes', 'missing.org'), 'found\n')
+			await until('n/alpha', (html) => html.includes('href="/n/missing"'))
+
+			await fs.writeFile(
+				path.join(content, 'deep', 'beta.org'),
+				'#+title: Beta\n#+layout: plain\n\nplain beta\n'
+			)
+			await until('custom/nested/b', (html) =>
+				html.includes('<main class="orga-fallback"><h1>Beta</h1>')
+			)
+			assert.deepEqual(await listFiles(site), [
+				'feed.json.ts',
+				'index.html',
+				'lib',
+				'lib/words.ts',
+				'orga.site.ts',
+				'views',
+				'views/Home.tsx',
+				'views/Post.tsx',
+				'views/Root.tsx',
+				'views/Standalone.tsx',
+				'views/root.css'
+			])
 		} finally {
 			await server.close()
 			await fs.rm(base, { recursive: true, force: true })

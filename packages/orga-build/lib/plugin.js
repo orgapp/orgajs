@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +8,7 @@ import { htmlShellPlugin } from './html.js'
 import { islandPlugin } from './island.js'
 import { setupOrga } from './orga.js'
 import { prerenderPlugin } from './prerender.js'
+import { realpath } from './util.js'
 import { pluginFactory } from './vite.js'
 
 const ssrEntry = fileURLToPath(new URL('./ssr.jsx', import.meta.url))
@@ -129,18 +129,6 @@ function hasLocalReact(dir) {
 		return true
 	} catch {
 		return false
-	}
-}
-
-/**
- * The path with symlinks resolved, as Vite names the files it serves.
- * @param {string} file
- */
-function realpath(file) {
-	try {
-		return fs.realpathSync(file)
-	} catch {
-		return file
 	}
 }
 

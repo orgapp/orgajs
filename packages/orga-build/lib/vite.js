@@ -114,11 +114,15 @@ export function pluginFactory({
 			provider.invalidate()
 			// The generated modules list files by path, so regenerate them all:
 			// otherwise added pages are missing and deleted layouts stay imported.
+			// Links resolved through the provider's route table are compiled into
+			// `.org` modules, so they go stale when routes change too.
+			const routedLinks = Boolean(provider.resolveLinkSync)
 			const { moduleGraph } = this.environment
 			for (const [id, module] of moduleGraph.idToModuleMap) {
 				if (
 					id === contentModuleIdResolved ||
-					id.startsWith(magicModulePrefix)
+					id.startsWith(magicModulePrefix) ||
+					(routedLinks && module.file?.endsWith('.org'))
 				) {
 					moduleGraph.invalidateModule(module)
 				}
@@ -158,6 +162,7 @@ export function pluginFactory({
 				const { pages } = await provider.resolve()
 				const page = pages[pageId]
 				if (!page) return
+				if (page.view) return renderViewPage(pageId, page.view, page)
 				// Org pages take `_components` as the `components` prop.
 				if (page.dataPath.endsWith('.org')) {
 					return `
@@ -203,6 +208,74 @@ export default layouts;
 				return await renderComponents()
 			}
 		}
+	}
+
+	/**
+	 * A page a view renders: the view gets the page's metadata, `slug`, its
+	 * `orga-build:content` entry and, for an `.org` page, the file's exports
+	 * and its content as `children`. The module exports what the page's HTML
+	 * shell reads for `%orga.*%`: the `.org` file's exports, or the view's,
+	 * and the page's `data` over them.
+	 * @param {string} slug
+	 * @param {string} view
+	 * @param {import('./site.js').SitePage} page
+	 */
+	function renderViewPage(slug, view, page) {
+		const org = page.dataPath.endsWith('.org') ? page.dataPath : null
+		const source = JSON.stringify(org ?? view)
+		// Only what the page sets: the `.org` file exports its own keywords,
+		// with asset keywords resolved to URLs.
+		const data = Object.fromEntries(
+			Object.entries(page.overrides ?? {}).filter(
+				([key]) => /^[A-Za-z_$][\w$]*$/.test(key) && key !== 'default'
+			)
+		)
+		// Asset keywords the page sets on an `.org` file resolve from that file,
+		// as its own keywords and its `getPages()` entry's do.
+		/** @type {string[]} */
+		const assets = []
+		/** @type {Record<string, string>} */
+		const assetNames = {}
+		if (org) {
+			for (const key of assetKeywords) {
+				const src = data[key]
+				if (!isLocalPath(src)) continue
+				const file = src.startsWith('/')
+					? src
+					: path.resolve(path.dirname(org), src)
+				assetNames[key] = `__asset${assets.length}`
+				assets.push(
+					`import __asset${assets.length} from ${JSON.stringify(file)}`
+				)
+			}
+		}
+		const value = (/** @type {string} */ key) =>
+			assetNames[key] ?? JSON.stringify(data[key])
+		const props = [
+			...Object.keys(data).map((key) => `${key}: ${value(key)}`),
+			`slug: ${JSON.stringify(slug)}`,
+			`entry: __getPage(${JSON.stringify(slug)})`
+		]
+		// Local names start with `__`, so the page's `data` can export any other.
+		return [
+			...assets,
+			`import { createElement as __h } from 'react'`,
+			`import __View from ${JSON.stringify(view)}`,
+			`import { getPage as __getPage } from '${contentModuleId}'`,
+			...(org
+				? [
+						`import __Content, * as __org from ${source}`,
+						`import * as __components from '${magicModulePrefix}components'`
+					]
+				: []),
+			`export * from ${source}`,
+			...Object.keys(data).map((key) => `export const ${key} = ${value(key)}`),
+			`const __props = { ${props.join(', ')} }`,
+			org
+				? `const { default: __default, ...__exports } = __org
+export default (props) => __h(__View, { ...__exports, ...__props, ...props }, __h(__Content, { components: { ...__components } }))`
+				: `export default (props) => __h(__View, { ...__props, ...props })`
+		].join('\n')
 	}
 
 	async function renderPageList() {
@@ -252,14 +325,20 @@ export default layouts;
 	}
 
 	async function renderContentModule() {
-		const { entries } = await provider.resolve()
+		const { entries, collections = {} } = await provider.resolve()
 		const manifest = JSON.stringify(entries, null, 2)
 		const assets = renderAssetKeywords(entries)
+		// Collections list entries by index, so they share the asset URLs.
+		const named = Object.entries(collections).map(
+			([name, list]) =>
+				`${JSON.stringify(name)}: ${JSON.stringify(list.map((entry) => entries.indexOf(entry)))}.map((i) => __entries[i])`
+		)
 
 		return `
 ${assets.imports.join('\n')}
 const __entries = ${manifest}
 ${assets.assignments.join('\n')}
+const __collections = {${named.join(',\n')}}
 
 export const site = ${JSON.stringify(site)}
 
@@ -290,7 +369,11 @@ export function getEntries(refs) {
   return refs.map((r) => getPage(r.id, r.path || ''))
 }
 
-export const getCollection = getPages
+export function getCollection(name = '', filter) {
+  if (!Object.hasOwn(__collections, name)) return getPages(name, filter)
+  const list = __collections[name]
+  return typeof filter === 'function' ? list.filter(filter) : list
+}
 export const getEntry = getPage
 `
 	}

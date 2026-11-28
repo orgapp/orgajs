@@ -1,9 +1,36 @@
+import fs from 'node:fs/promises'
 import path from 'node:path'
-import { setup } from './files.js'
+import { fileURLToPath } from 'node:url'
+import { globby } from 'globby'
+import { getSettings } from 'orga'
+import { loadConfigFromFile } from 'vite'
+import {
+	getContentId,
+	getContentPath,
+	getSlugFromContentFilePath,
+	isDraft,
+	setup
+} from './files.js'
+import { exists } from './fs.js'
+import { realpath } from './util.js'
+
+/**
+ * @typedef {Object} SitePageFields
+ * @property {string} [view]
+ *   The module that renders the page, passed the `.org` file at `dataPath`,
+ *   if it is one, as `children`
+ * @property {Record<string, unknown>} [overrides]
+ *   Metadata the site sets over the `.org` file's keywords
+ */
+
+/**
+ * @typedef {import('./files.js').Page & SitePageFields} SitePage
+ *   A page route
+ */
 
 /**
  * @typedef {Object} ResolvedSite
- * @property {Record<string, import('./files.js').Page>} pages
+ * @property {Record<string, SitePage>} pages
  *   Page routes, keyed by slug
  * @property {Record<string, import('./files.js').EndpointRoute>} endpoints
  *   Endpoint routes, keyed by route
@@ -13,6 +40,8 @@ import { setup } from './files.js'
  *   The `_components` module, if any
  * @property {import('./files.js').ContentEntry[]} entries
  *   The `orga-build:content` manifest
+ * @property {Record<string, import('./files.js').ContentEntry[]>} [collections]
+ *   Named lists of `entries`, for `getCollection(name)`
  */
 
 /**
@@ -44,36 +73,448 @@ import { setup } from './files.js'
  */
 export function createFileSystemProvider({ dir, outDir, exclude, drafts }) {
 	const files = setup(dir, { outDir, exclude, drafts })
-	/** @type {Promise<ResolvedSite> | undefined} */
-	let pending
 	// `files.js` caches results, not pending calls: share one pending call so
 	// concurrent module loads scan the folder once, and await its parts in turn.
-	async function discover() {
-		return {
-			pages: await files.pages(),
-			endpoints: await files.endpoints(),
-			layouts: await files.layouts(),
-			components: await files.components(),
-			entries: await files.contentEntries()
-		}
-	}
+	const shared = sharePending(async () => ({
+		pages: await files.pages(),
+		endpoints: await files.endpoints(),
+		layouts: await files.layouts(),
+		components: await files.components(),
+		entries: await files.contentEntries()
+	}))
 	return {
 		mode: 'filesystem',
 		watchDirs: [path.resolve(dir)],
-		resolve() {
+		resolve: shared.get,
+		invalidate() {
+			shared.clear()
+			files.invalidate()
+		},
+		resolveLinkSync: null
+	}
+}
+
+/**
+ * One pending call to `fn`, shared by concurrent callers and kept until
+ * `clear()`. A failed call is dropped, so the next one retries, e.g. once a
+ * route conflict is fixed.
+ * @template T
+ * @param {() => Promise<T>} fn
+ */
+function sharePending(fn) {
+	/** @type {Promise<T> | undefined} */
+	let pending
+	return {
+		get() {
 			if (pending) return pending
-			const current = discover().catch((error) => {
-				// Retry on the next call, e.g. once a route conflict is fixed.
+			const current = fn().catch((error) => {
 				if (pending === current) pending = undefined
 				throw error
 			})
 			pending = current
 			return current
 		},
-		invalidate() {
+		clear() {
 			pending = undefined
-			files.invalidate()
-		},
-		resolveLinkSync: null
+		}
 	}
+}
+
+// --- custom sites: `defineSite` in `orga.site.ts` ---
+
+/**
+ * An `.org` file in the content folder, as `ctx.scan()` reads it: its
+ * keywords, not its body.
+ *
+ * @typedef {Object} OrgDoc
+ * @property {string} filePath - Absolute path, symlinks resolved
+ * @property {string} relativePath - Path under the content folder, `/`-separated
+ * @property {string} id - The file's name as a URL segment: `portal` for
+ *   `writing/portal/index.org`, `index` for the top `index.org`
+ * @property {string} slug - Same as `id`, to build routes from
+ * @property {string} pathSlug - The route file-based routing would give it:
+ *   `/writing/portal`
+ * @property {Record<string, unknown>} data - Its `#+keyword:` values, keys
+ *   lowercased
+ * @property {Record<string, unknown>} meta - Same as `data`
+ * @property {boolean} draft - Marked `#+draft: t` (or `true`, `yes`)
+ * @property {string} source - The whole file, e.g. to count words
+ * @property {Record<string, unknown>} extra - What `extend` returned
+ */
+
+/**
+ * @typedef {Object} ScanOptions
+ * @property {string[]} [exclude] - Glob patterns to leave out
+ * @property {(doc: OrgDoc) => Record<string, unknown>} [extend] - Fields
+ *   derived from a file, stored as its `extra`
+ * @property {(doc: OrgDoc) => boolean} [filter] - Keep only matching files,
+ *   after `extend`
+ */
+
+/**
+ * What `resolve(ctx)` gets to find content with.
+ *
+ * @typedef {Object} SiteContext
+ * @property {string} contentDir - The content folder, symlinks resolved
+ * @property {string} siteDir - The site folder, symlinks resolved
+ * @property {boolean} drafts - Whether drafts are included (in dev)
+ * @property {(patterns: string | string[], options?: ScanOptions) => Promise<OrgDoc[]>} scan
+ *   The `.org` files matching glob `patterns` under `contentDir`, sorted by
+ *   path. Leaves out `_` and `.` paths, and drafts unless `drafts`.
+ * @property {(relativePath: string, options?: ScanOptions) => Promise<OrgDoc | null>} scanOne
+ *   One `.org` file under `contentDir`, `_` files too; null when it is
+ *   missing or a draft left out
+ */
+
+/**
+ * A page of a custom site: an `.org` file rendered by a view, or a view alone.
+ *
+ * @typedef {Object} SitePageDefinition
+ * @property {string} route - URL path, e.g. `/writing/portal`
+ * @property {OrgDoc} [org] - The file passed to the view as `children`
+ * @property {string} [view] - A name in `views`, `'plain'` for orga-build's
+ *   readable fallback, or a module path relative to the site folder. An
+ *   `.org` file's `#+layout: <name>` takes precedence; without either,
+ *   `views.default` or the fallback renders it.
+ * @property {Record<string, unknown>} [data] - Metadata over the file's
+ *   keywords: passed to the view, exported for `%orga.*%` placeholders and
+ *   listed by `getPages()`
+ */
+
+/**
+ * @typedef {Object} SiteEndpointDefinition
+ * @property {string} route - Output path, e.g. `/rss.xml`
+ * @property {string} module - Module exporting `GET`, relative to the site folder
+ */
+
+/**
+ * @typedef {Object} SiteRoutes
+ * @property {SitePageDefinition[]} [pages]
+ * @property {SiteEndpointDefinition[]} [endpoints]
+ * @property {Record<string, OrgDoc[]>} [collections] - Named lists of pages'
+ *   files, for `getCollection(name)`; each must be a page's `org`
+ */
+
+/**
+ * A site kept apart from its content: `orga.site.ts` default-exports one,
+ * mapping a folder of `.org` files to routes and views.
+ *
+ * @typedef {Object} SiteDefinition
+ * @property {(ctx: SiteContext) => SiteRoutes | Promise<SiteRoutes>} resolve
+ *   Routes, endpoints and collections from the content
+ * @property {Record<string, string>} [views] - View modules by name, relative
+ *   to the site folder. Each renders a whole page; none is wrapped in a
+ *   layout. `default` renders `.org` pages that name no view.
+ * @property {string} [components] - Module whose exports `.org` files use as
+ *   JSX components, relative to the site folder
+ * @property {string} [html] - HTML shell, instead of the site folder's `index.html`
+ * @property {string} [publicDir] - Static files, instead of the site folder's `public/`
+ * @property {string[]} [styles] - Global stylesheets
+ * @property {string[]} [assetKeywords] - Org keywords holding local file paths
+ * @property {string} [site] - Absolute URL the site is served from
+ * @property {string | string[]} [containerClass] - CSS class(es) wrapping `.org` content
+ * @property {import('unified').PluggableList} [rehypePlugins]
+ * @property {import('vite').PluginOption[]} [vitePlugins]
+ */
+
+/**
+ * Types a site definition, for `export default defineSite({ ... })` in
+ * `orga.site.ts`.
+ *
+ * @param {SiteDefinition} definition
+ * @returns {SiteDefinition}
+ */
+export function defineSite(definition) {
+	return definition
+}
+
+const siteFiles = [
+	'orga.site.ts',
+	'orga.site.mts',
+	'orga.site.js',
+	'orga.site.mjs'
+]
+
+/**
+ * Load `orga.site.{ts,mts,js,mjs}` from `siteDir` through Vite's module
+ * runner, so TypeScript, relative imports and the site's own `node_modules`
+ * work, with or without a `package.json`.
+ *
+ * @param {string} siteDir
+ * @param {'serve' | 'build'} [command]
+ * @returns {Promise<{ siteDef: SiteDefinition, file: string, dependencies: string[] }>}
+ *   The definition, its file, and the files it imports: a dev server
+ *   restarts when one changes, as the definition is not reloaded.
+ */
+export async function loadSiteDefinition(siteDir, command = 'build') {
+	let file
+	for (const name of siteFiles) {
+		const candidate = path.join(siteDir, name)
+		if (await exists(candidate)) {
+			file = candidate
+			break
+		}
+	}
+	if (!file) {
+		throw new Error(
+			`orga-build: no site definition in ${siteDir}, expected one of ${siteFiles.join(', ')}`
+		)
+	}
+	const loaded = await loadConfigFromFile(
+		{ command, mode: command === 'serve' ? 'development' : 'production' },
+		file,
+		siteDir,
+		'silent',
+		undefined,
+		'runner'
+	)
+	const siteDef = /** @type {SiteDefinition | undefined} */ (
+		/** @type {unknown} */ (loaded?.config)
+	)
+	if (typeof siteDef?.resolve !== 'function') {
+		throw new Error(
+			`orga-build: ${file} must default-export defineSite({ resolve(ctx) { ... } })`
+		)
+	}
+	return { siteDef, file, dependencies: loaded?.dependencies ?? [] }
+}
+
+/** orga-build's readable view, for pages no site view renders. */
+export const fallbackView = fileURLToPath(
+	new URL('./fallback.jsx', import.meta.url)
+)
+
+/** The view name that selects `fallbackView`. */
+const plainView = 'plain'
+
+/**
+ * A provider for a site defined apart from its content: `siteDef.resolve()`
+ * maps the `.org` files in `contentDir` to routes rendered by views in
+ * `siteDir`.
+ *
+ * @param {Object} options
+ * @param {SiteDefinition} options.siteDef
+ * @param {string} options.siteDir
+ * @param {string} options.contentDir
+ * @param {boolean} [options.drafts] - Include `#+draft:` files (in dev)
+ * @returns {SiteProvider}
+ */
+export function createCustomSiteProvider({
+	siteDef,
+	siteDir,
+	contentDir,
+	drafts = false
+}) {
+	// Vite hands plugins real paths, so link lookups by file must use them too.
+	siteDir = realpath(siteDir)
+	contentDir = realpath(contentDir)
+	const views = siteDef.views ?? {}
+	/** Route by `.org` file, from the last successful `resolve()`. */
+	let linkMap = new Map()
+
+	/**
+	 * @param {string} relativePath
+	 * @param {ScanOptions} options
+	 * @returns {Promise<OrgDoc>}
+	 */
+	async function read(relativePath, { extend }) {
+		relativePath = relativePath.split(path.sep).join('/')
+		const filePath = path.join(contentDir, relativePath)
+		const source = await fs.readFile(filePath, 'utf-8')
+		const data = getSettings(source)
+		const pathSlug = getSlugFromContentFilePath(relativePath)
+		const id = getContentId(pathSlug)
+		/** @type {OrgDoc} */
+		const doc = {
+			filePath,
+			relativePath,
+			id,
+			slug: id,
+			pathSlug,
+			data,
+			meta: data,
+			draft: isDraft(data),
+			source,
+			extra: {}
+		}
+		doc.extra = extend?.(doc) ?? {}
+		return doc
+	}
+
+	/** @type {SiteContext} */
+	const ctx = {
+		contentDir,
+		siteDir,
+		drafts,
+		async scan(patterns, options = {}) {
+			const files = await globby(
+				[
+					...(Array.isArray(patterns) ? patterns : [patterns]),
+					'!**/_*/**',
+					'!**/_*',
+					'!**/.*/**',
+					'!**/.*',
+					'!**/node_modules/**',
+					...(options.exclude ?? []).map((p) => `!${p}`)
+				],
+				{ cwd: contentDir }
+			)
+			const docs = await Promise.all(
+				files
+					.filter((file) => file.endsWith('.org'))
+					.sort()
+					.map((file) => read(file, options))
+			)
+			return docs.filter(
+				(doc) => (drafts || !doc.draft) && (options.filter?.(doc) ?? true)
+			)
+		},
+		async scanOne(relativePath, options = {}) {
+			if (!(await exists(path.join(contentDir, relativePath)))) return null
+			const doc = await read(relativePath, options)
+			const keep = (drafts || !doc.draft) && (options.filter?.(doc) ?? true)
+			return keep ? doc : null
+		}
+	}
+
+	/**
+	 * The view module for a page: the `.org` file's `#+layout:`, then the
+	 * page's `view`, then `views.default`, then the fallback.
+	 * @param {SitePageDefinition} page
+	 */
+	function viewOf(page) {
+		const layout = page.org?.data.layout
+		if (typeof layout === 'string' && layout) {
+			if (layout === plainView) return fallbackView
+			if (Object.hasOwn(views, layout))
+				return path.resolve(siteDir, views[layout])
+			const known = [plainView, ...Object.keys(views)].join(', ')
+			throw new Error(
+				`orga-build: unknown view "#+layout: ${layout}" in ${page.org?.filePath}. Known views: ${known}`
+			)
+		}
+		const view =
+			page.view ?? (page.org && views.default ? 'default' : undefined)
+		if (view === undefined || view === plainView) return fallbackView
+		return path.resolve(
+			siteDir,
+			Object.hasOwn(views, view) ? views[view] : view
+		)
+	}
+
+	/** @returns {Promise<ResolvedSite>} */
+	async function discover() {
+		const routes = await siteDef.resolve(ctx)
+		/** @type {ResolvedSite['pages']} */
+		const pages = {}
+		/** @type {ResolvedSite['endpoints']} */
+		const endpoints = {}
+		/** @type {import('./files.js').ContentEntry[]} */
+		const entries = []
+		/** @type {Map<string, string>} */
+		const routeOwners = new Map()
+		/** @type {Map<string, string>} */
+		const routeByFile = new Map()
+		/** @type {Map<string, import('./files.js').ContentEntry>} */
+		const entryByFile = new Map()
+
+		/**
+		 * @param {string} route
+		 * @param {string} owner
+		 */
+		function claim(route, owner) {
+			const slug = normalizeRoute(route)
+			const existing = routeOwners.get(slug)
+			if (existing) {
+				throw new Error(
+					`Route conflict detected for "${slug}"\n- ${existing}\n- ${owner}`
+				)
+			}
+			routeOwners.set(slug, owner)
+			return slug
+		}
+
+		for (const page of routes.pages ?? []) {
+			if (!page.org && !page.view) {
+				throw new Error(
+					`orga-build: page "${page.route}" needs an \`org\` file or a \`view\``
+				)
+			}
+			const view = viewOf(page)
+			const dataPath = page.org?.filePath ?? view
+			const slug = claim(page.route, `page: ${dataPath}`)
+			const data = { ...page.org?.data, ...page.data }
+			pages[slug] = { dataPath, data, view, overrides: page.data ?? {} }
+			/** @type {import('./files.js').ContentEntry} */
+			const entry = {
+				id: getContentId(slug),
+				slug,
+				path: getContentPath(slug),
+				filePath: dataPath,
+				ext: page.org ? 'org' : view.endsWith('.jsx') ? 'jsx' : 'tsx',
+				data,
+				extra: page.org?.extra ?? {}
+			}
+			entries.push(entry)
+			if (page.org) {
+				routeByFile.set(page.org.filePath, slug)
+				entryByFile.set(page.org.filePath, entry)
+			}
+		}
+
+		for (const endpoint of routes.endpoints ?? []) {
+			const dataPath = path.resolve(siteDir, endpoint.module)
+			const route = claim(endpoint.route, `endpoint: ${dataPath}`)
+			endpoints[route] = { route, dataPath }
+		}
+
+		/** @type {NonNullable<ResolvedSite['collections']>} */
+		const collections = {}
+		for (const [name, docs] of Object.entries(routes.collections ?? {})) {
+			collections[name] = docs.map((doc) => {
+				const entry = entryByFile.get(doc.filePath)
+				if (!entry) {
+					throw new Error(
+						`orga-build: collection "${name}" lists ${doc.filePath}, which no page renders. Add a page with it as \`org\`, or leave it out.`
+					)
+				}
+				return entry
+			})
+		}
+
+		linkMap = routeByFile
+		return {
+			pages,
+			endpoints,
+			layouts: {},
+			components: siteDef.components
+				? path.resolve(siteDir, siteDef.components)
+				: null,
+			entries,
+			collections
+		}
+	}
+
+	const shared = sharePending(discover)
+	return {
+		mode: 'custom',
+		watchDirs: [contentDir, siteDir],
+		resolve: shared.get,
+		invalidate: shared.clear,
+		resolveLinkSync(filePath, href) {
+			const target = decodeURI(href)
+			const file = target.startsWith('/')
+				? path.join(contentDir, target)
+				: path.resolve(path.dirname(filePath), target)
+			return linkMap.get(file) ?? null
+		}
+	}
+}
+
+/**
+ * `/a/b` for `a/b/`, `/` for an empty route.
+ * @param {string} route
+ */
+function normalizeRoute(route) {
+	return `/${route.replace(/^\/+|\/+$/g, '')}`
 }
