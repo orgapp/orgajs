@@ -15,6 +15,7 @@
 	},
 	"files": [
 		"lib/",
+		"!lib/__tests__",
 		"cli.js",
 		"index.js",
 		"index.d.ts",
