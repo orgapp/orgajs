@@ -1,5 +1,20 @@
 # orga-build
 
+## 0.12.0
+
+### Minor Changes
+
+- f8d644d: `orga-build dev <contentDir> --site <site>` and `orga-build build <contentDir> --site <site>` render a folder of `.org` files with a site defined apart from it, writing nothing into the folder. `--site` is a local folder or a git repository (`github:owner/repo[#ref]` or a git URL), shallow-cloned into `~/.cache/orga-build/sites/` and fetched again with `--refresh`; a cloned site's dependencies are installed once per commit when it needs more than orga-build and React. In dev, editing `orga.site.ts` or a file it imports restarts the server. The CLI also takes `--port` / `-p` and `--site-url`.
+- 72f51c9: Sites can live apart from their content: `defineSite` describes one in `orga.site.ts`, mapping `.org` files to routes, named views, endpoints and collections, whatever folders the files sit in. A view renders a whole page, an `.org` file's `#+layout: <name>` picks one, and pages with none get a readable built-in view whose CSS ships only when it is used. Links between `.org` files point at the routes they are mounted on, and `getCollection(name)` returns a site's named collections. `serve` and `defineSite` are exported.
+- 84d9c0d: Compiled `.org` modules export `headings`, `{ level, id, text }` for each rendered heading with an `id`, so layouts and views can render a table of contents.
+- f181cc4: The dev server works with content outside the Vite root: it finds React for `.org` files there, picks up new and deleted files, and serves files beside them. It also works with no React installed beside the site or the content, using orga-build's own. `build`, `serve` and `orgaBuildPlugin` take `provider`, `htmlPath`, `cacheDir` (Vite's cache and the server bundle go under it, so nothing is written beside the content) and `publicDir`; `serve` returns the Vite server.
+- 3669fff: `defineSite` takes its pages as a map keyed by route: `'/about': { view, org }` is one page, and `'/writing/{slug}': { view, org: 'writing/**/*.org', collection: 'writing' }` is a page for each file the glob matches, `{slug}` filled with the file's `#+slug:` or name and `{path}` with its path. `endpoints` is a map from route to module. `resolve(ctx)` is now optional, for pages no file stands behind. `defineSite` is typed so that a `view` missing from `views`, an unknown placeholder and a misspelt field are type errors.
+- 57433f7: `orgaBuildPlugin` takes a `provider` to supply routes and content in place of file-based routing, and an `htmlPath` for the HTML shell. File-based routing stays the default.
+
+### Patch Changes
+
+- 62f95bd: `orga`, which orga-build imports, is one of its dependencies, so an install that keeps undeclared packages out of reach (pnpm with `hoist: false`, Yarn Plug'n'Play) finds it. The package no longer ships its own tests.
+
 ## 0.11.0
 
 ### Minor Changes
