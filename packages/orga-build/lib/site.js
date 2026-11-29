@@ -201,15 +201,78 @@ function sharePending(fn) {
  */
 
 /**
- * A site kept apart from its content: `orga.site.ts` default-exports one,
- * mapping a folder of `.org` files to routes and views.
+ * The page at a route with no placeholder: a view alone, or one `.org` file
+ * in a view.
  *
- * @typedef {Object} SiteDefinition
- * @property {(ctx: SiteContext) => SiteRoutes | Promise<SiteRoutes>} resolve
- *   Routes, endpoints and collections from the content
- * @property {Record<string, string>} [views] - View modules by name, relative
- *   to the site folder. Each renders a whole page; none is wrapped in a
- *   layout. `default` renders `.org` pages that name no view.
+ * @template {string} [V=string]
+ * @typedef {Object} SiteRoutePage
+ * @property {V | 'plain'} [view] - A name in `views`, or `'plain'` for
+ *   orga-build's readable fallback; the file's `#+layout: <name>` takes
+ *   precedence. Without either, `views.default` or the fallback renders it.
+ * @property {string} [org] - The file's path in the content folder. A file
+ *   that is not there is an error; a draft left out takes the page with it.
+ * @property {Record<string, unknown>} [data] - Metadata over the file's
+ *   keywords, as a `SitePageDefinition`'s
+ */
+
+/**
+ * The pages at a route with a placeholder: one for each `.org` file `org`
+ * matches, the placeholder filled from the file.
+ *
+ * @template {string} [V=string]
+ * @typedef {Object} SiteRoutePages
+ * @property {V | 'plain'} [view] - As a `SiteRoutePage`'s, for each page
+ * @property {string | string[]} org - Glob patterns under the content
+ *   folder, as `ctx.scan()` takes them
+ * @property {string} [collection] - Names the list of these files for
+ *   `getCollection(name)`. Routes naming one collection add to it in turn.
+ * @property {string[]} [exclude] - Glob patterns to leave out
+ * @property {(doc: OrgDoc) => Record<string, unknown>} [extend] - Fields
+ *   derived from a file, stored as its `extra`
+ * @property {(doc: OrgDoc, ctx: SiteContext) => boolean} [filter] - Keep
+ *   only matching files, after `extend`. Drafts are left out before it,
+ *   unless `ctx.drafts`.
+ * @property {Record<string, unknown>} [data] - Metadata over each file's
+ *   keywords
+ */
+
+/** The placeholders of a route: what fills each from a file. */
+const placeholders = {
+	/** `#+slug:`, or else the file's name: `portal` for `writing/portal/index.org`. */
+	slug: (/** @type {OrgDoc} */ doc) => String(doc.data.slug ?? doc.slug),
+	/** The file's path, with no extension and no `index`: `writing/portal`. */
+	path: (/** @type {OrgDoc} */ doc) => doc.pathSlug.replace(/^\/+/, '')
+}
+
+/**
+ * The placeholder names in a route: `'slug'` for `/writing/{slug}`.
+ * @template {string} R
+ * @typedef {R extends `${string}{${infer Name}}${infer Rest}` ? Name | RoutePlaceholders<Rest> : never} RoutePlaceholders
+ */
+
+/**
+ * What a route in `pages` takes, by its key: a `SiteRoutePage` with no
+ * placeholder, a `SiteRoutePages` with `{slug}` or `{path}`. Any other key
+ * is a type that nothing fits, named for the reason.
+ * @template {string} V
+ * @template {string} R
+ * @typedef {R extends `/${string}`
+ *   ? [RoutePlaceholders<R>] extends [never]
+ *     ? SiteRoutePage<V>
+ *     : [RoutePlaceholders<R>] extends [keyof typeof placeholders]
+ *       ? SiteRoutePages<V>
+ *       : 'a placeholder is {slug} or {path}'
+ *   : 'a route starts with /'} SiteRouteEntry
+ */
+
+/**
+ * What a site definition carries besides its pages.
+ *
+ * @typedef {Object} SiteOptions
+ * @property {(ctx: SiteContext) => SiteRoutes | Promise<SiteRoutes>} [resolve]
+ *   Routes, endpoints and collections worked out in code, for what `pages`
+ *   cannot say, e.g. a page no file stands behind for each tag. Added after
+ *   those of `pages` and `endpoints`.
  * @property {string} [components] - Module whose exports `.org` files use as
  *   JSX components, relative to the site folder
  * @property {string} [html] - HTML shell, instead of the site folder's `index.html`
@@ -223,14 +286,41 @@ function sharePending(fn) {
  */
 
 /**
- * Types a site definition, for `export default defineSite({ ... })` in
- * `orga.site.ts`.
+ * A site kept apart from its content: `orga.site.ts` default-exports one,
+ * mapping a folder of `.org` files to routes and views.
  *
- * @param {SiteDefinition} definition
+ * @typedef {Object} SiteMaps
+ * @property {Record<string, string>} [views] - View modules by name, relative
+ *   to the site folder. Each renders a whole page; none is wrapped in a
+ *   layout. `default` renders `.org` pages that name no view.
+ * @property {Record<string, SiteRoutePage | SiteRoutePages>} [pages] - The
+ *   site's pages by route. `/about` is one page; `/writing/{slug}` is a page
+ *   for each file its `org` matches, `{slug}` filled with the file's
+ *   `#+slug:` or name, `{path}` with its path in the content folder.
+ * @property {Record<string, string>} [endpoints] - Modules exporting `GET`,
+ *   relative to the site folder, by the path each is written to: `/rss.xml`
+ */
+
+/**
+ * @typedef {SiteMaps & SiteOptions} SiteDefinition
+ */
+
+/**
+ * Types a site definition, for `export default defineSite({ ... })` in
+ * `orga.site.ts`: a page's `view` is a name in `views`, and what a route in
+ * `pages` takes follows from its key (see `SiteRouteEntry`).
+ *
+ * @template {Record<string, string>} const V
+ * @template {string} R
+ * @param {SiteOptions & {
+ *   views?: V,
+ *   pages?: { [K in R]: SiteRouteEntry<NoInfer<keyof V & string>, K> },
+ *   endpoints?: Record<`/${string}`, string>
+ * }} definition
  * @returns {SiteDefinition}
  */
 export function defineSite(definition) {
-	return definition
+	return /** @type {SiteDefinition} */ (definition)
 }
 
 const siteFiles = [
@@ -272,9 +362,9 @@ export async function loadSiteDefinition(siteDir, command = 'build') {
 		plugins: [selfPlugin]
 	})
 	const siteDef = /** @type {{ default?: SiteDefinition }} */ (module).default
-	if (typeof siteDef?.resolve !== 'function') {
+	if (!siteDef?.pages && typeof siteDef?.resolve !== 'function') {
 		throw new Error(
-			`orga-build: ${file} must default-export defineSite({ resolve(ctx) { ... } })`
+			`orga-build: ${file} must default-export defineSite({ pages: { ... } })`
 		)
 	}
 	return { siteDef, file, dependencies }
@@ -419,9 +509,97 @@ export function createCustomSiteProvider({
 		)
 	}
 
+	/**
+	 * The pages, endpoints and collections of the `pages` and `endpoints`
+	 * maps, as `resolve()` would return them.
+	 * @returns {Promise<Required<SiteRoutes>>}
+	 */
+	async function expandMaps() {
+		/** @type {SitePageDefinition[]} */
+		const pages = []
+		/** @type {Record<string, OrgDoc[]>} */
+		const collections = {}
+		for (const [route, entry] of Object.entries(siteDef.pages ?? {})) {
+			const names = [...route.matchAll(/\{([^}]*)\}/g)].map(([, name]) => name)
+			const unknown = names.find((name) => !Object.hasOwn(placeholders, name))
+			if (unknown !== undefined) {
+				throw new Error(
+					`orga-build: unknown placeholder "{${unknown}}" in route "${route}". A placeholder is {slug} or {path}.`
+				)
+			}
+			// What every page of the route gets.
+			const shared = {
+				...(entry.view !== undefined && { view: entry.view }),
+				...(entry.data && { data: entry.data })
+			}
+			if (names.length === 0) {
+				const { org, ...rest } = /** @type {SiteRoutePage} */ (entry)
+				const extra = Array.isArray(org)
+					? 'org: [...]'
+					: Object.keys(rest).find((k) => k !== 'view' && k !== 'data')
+				if (extra) {
+					throw new Error(
+						`orga-build: route "${route}" is one page, of at most one file: \`${extra}\` needs a route with {slug} or {path}`
+					)
+				}
+				if (org === undefined) {
+					pages.push({ route, ...shared })
+					continue
+				}
+				if (!(await exists(path.join(contentDir, org)))) {
+					throw new Error(
+						`orga-build: route "${route}" names ${org}, which is not in ${contentDir}`
+					)
+				}
+				// Null for a draft left out: its page goes with it.
+				const doc = await ctx.scanOne(org)
+				if (doc) pages.push({ route, org: doc, ...shared })
+				continue
+			}
+			const { org, exclude, extend, filter, collection } =
+				/** @type {SiteRoutePages} */ (entry)
+			if (org === undefined) {
+				throw new Error(
+					`orga-build: route "${route}" has a placeholder, so it needs \`org\`: the files its pages are made from`
+				)
+			}
+			const docs = await ctx.scan(org, {
+				...(exclude && { exclude }),
+				...(extend && { extend }),
+				...(filter && { filter: (doc) => filter(doc, ctx) })
+			})
+			for (const doc of docs) {
+				pages.push({
+					route: route.replace(/\{([^}]*)\}/g, (_, name) =>
+						placeholders[/** @type {keyof typeof placeholders} */ (name)](doc)
+					),
+					org: doc,
+					...shared
+				})
+			}
+			if (collection) {
+				collections[collection] = [...(collections[collection] ?? []), ...docs]
+			}
+		}
+		const endpoints = Object.entries(siteDef.endpoints ?? {}).map(
+			([route, module]) => ({ route, module })
+		)
+		return { pages, endpoints, collections }
+	}
+
 	/** @returns {Promise<ResolvedSite>} */
 	async function discover() {
-		const routes = await siteDef.resolve(ctx)
+		// The maps first, then what `resolve()` adds.
+		const mapped = await expandMaps()
+		const resolved = (await siteDef.resolve?.(ctx)) ?? {}
+		const routes = {
+			pages: [...mapped.pages, ...(resolved.pages ?? [])],
+			endpoints: [...mapped.endpoints, ...(resolved.endpoints ?? [])],
+			collections: mapped.collections
+		}
+		for (const [name, docs] of Object.entries(resolved.collections ?? {})) {
+			routes.collections[name] = [...(routes.collections[name] ?? []), ...docs]
+		}
 		/** @type {ResolvedSite['pages']} */
 		const pages = {}
 		/** @type {ResolvedSite['endpoints']} */
@@ -434,6 +612,8 @@ export function createCustomSiteProvider({
 		const routeByFile = new Map()
 		/** @type {Map<string, import('./files.js').ContentEntry>} */
 		const entryByFile = new Map()
+		/** @type {Map<OrgDoc, import('./files.js').ContentEntry>} */
+		const entryByDoc = new Map()
 
 		/**
 		 * @param {string} route
@@ -473,7 +653,12 @@ export function createCustomSiteProvider({
 				extra: page.org?.extra ?? {}
 			}
 			entries.push(entry)
-			if (page.org) {
+			// A file at several routes is linked at the first declared. A
+			// collection lists a file as the page made from the same scan of it.
+			if (page.org && !entryByDoc.has(page.org)) {
+				entryByDoc.set(page.org, entry)
+			}
+			if (page.org && !routeByFile.has(page.org.filePath)) {
 				routeByFile.set(page.org.filePath, slug)
 				entryByFile.set(page.org.filePath, entry)
 			}
@@ -489,7 +674,7 @@ export function createCustomSiteProvider({
 		const collections = {}
 		for (const [name, docs] of Object.entries(routes.collections ?? {})) {
 			collections[name] = docs.map((doc) => {
-				const entry = entryByFile.get(doc.filePath)
+				const entry = entryByDoc.get(doc) ?? entryByFile.get(doc.filePath)
 				if (!entry) {
 					throw new Error(
 						`orga-build: collection "${name}" lists ${doc.filePath}, which no page renders. Add a page with it as \`org\`, or leave it out.`

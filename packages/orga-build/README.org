@@ -123,6 +123,59 @@ orga-build build ~/org/site --site github:me/my-site#main -o .out
 - =orga.config.js= is not read. The site definition carries =styles=, =html=, =publicDir=, =rehypePlugins=, =vitePlugins=, =assetKeywords=, =containerClass= and =site= (=--site-url= overrides it).
 - In dev, editing =orga.site.ts= or a file it imports restarts the server.
 
+*** The site definition
+
+=orga.site.ts= says which files are pages, where, and in which view:
+
+#+begin_src ts
+import { defineSite } from 'orga-build'
+
+export default defineSite({
+  // A view renders a whole page; nothing wraps it.
+  views: {
+    home: './views/Home.tsx',
+    post: './views/Post.tsx',
+  },
+  pages: {
+    // One page: a view alone, or one file in a view.
+    '/': { view: 'home', data: { title: 'Home' } },
+    '/about': { view: 'post', org: 'about.org' },
+    // A page for each file, and the list of them as a collection.
+    '/writing/{slug}': {
+      view: 'post',
+      org: 'writing/**/*.org',
+      collection: 'writing',
+    },
+  },
+  endpoints: { '/rss.xml': './endpoints/rss.xml.ts' },
+})
+#+end_src
+
+- A route with no placeholder is one page. =org= is its file's path in the content folder; a file that is not there is an error. =data= is metadata over the file's keywords: the view gets it, =%orga.*%= placeholders read it and =getPages()= lists it.
+- A route with a placeholder is a page for each =.org= file its =org= glob (or globs) matches. ={slug}= is the file's =#+slug:=, or else its name (=portal= for =writing/portal/index.org=); ={path}= is its path in the content folder with no extension and no =index= (=writing/portal=). These are the only two.
+- =collection= names the files of a route with a placeholder, for =getCollection('writing')= in a view or an endpoint. =filter(doc, ctx)= keeps only some of them, =extend(doc)= adds fields a view reads from an entry's =extra=, and =exclude= leaves out globs.
+- Files marked =#+draft: t= have pages in dev and none in a build, and files and folders starting with =_= or =.= never do.
+- A view gets the page's metadata and =slug=, its =orga-build:content= entry as =entry=, and for an =.org= page the file's exports (=title=, =headings=, ...) and its content as =children=. A file names its own view with =#+layout: <name in views>=. With no view, =views.default= renders an =.org= page, or else a plain readable one built in (=view: 'plain'= asks for it).
+- A link from one =.org= file to another, written as the file (=[[file:../about.org]]=), becomes the route that file is at; a file at several routes links to the first.
+- Two entries that give one URL fail the build.
+- =defineSite= is typed: a =view= that is not in =views=, a placeholder other than ={slug}= and ={path}=, =collection= on a route with no placeholder and a misspelt field are type errors.
+
+For pages no file stands behind, =resolve(ctx)= returns pages, endpoints and collections worked out in code; they are added after the maps':
+
+#+begin_src ts
+export default defineSite({
+  views: { tag: './views/Tag.tsx' },
+  pages: { /* ... */ },
+  async resolve(ctx) {
+    const posts = await ctx.scan('writing/**/*.org')
+    const tags = new Set(posts.flatMap((doc) => String(doc.data.tags ?? '').split(/\s+/).filter(Boolean)))
+    return {
+      pages: [...tags].map((tag) => ({ route: `/tags/${tag}`, view: 'tag', data: { tag } })),
+    }
+  },
+})
+#+end_src
+
 * Configuration
 
 orga-build uses =orga.config.js= (or =orga.config.mjs=) as the primary configuration file. This file should be placed in your project root. It is optional; a config file that fails to load fails the command.

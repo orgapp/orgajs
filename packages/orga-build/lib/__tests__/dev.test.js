@@ -18,6 +18,7 @@ import {
 	readHeadings,
 	recordLogs,
 	writeIslandFixture,
+	writeRouteMapFixture,
 	writeSiteFixture,
 	writeZeroDepFixture
 } from './fixtures.js'
@@ -569,6 +570,61 @@ export default function List() {
 				'views/Standalone.tsx',
 				'views/root.css'
 			])
+		} finally {
+			await server.close()
+			await fs.rm(base, { recursive: true, force: true })
+		}
+	})
+
+	test('serves a site of route maps, giving a new file its route', async () => {
+		const { base, content, site } = await writeRouteMapFixture()
+		const { siteDef } = await loadSiteDefinition(site, 'serve')
+		const server = await serve(
+			{
+				root: content,
+				outDir: path.join(base, 'out'),
+				cacheDir: path.join(base, 'cache'),
+				provider: createCustomSiteProvider({
+					siteDef,
+					siteDir: site,
+					contentDir: content,
+					drafts: true
+				}),
+				vitePlugins: [quiet],
+				containerClass: []
+			},
+			5193,
+			site
+		)
+		const url = new URL(server.resolvedUrls?.local[0] ?? '')
+		const get = async (page = '') => {
+			const response = await fetch(new URL(page, url), {
+				headers: { accept: 'text/html' }
+			})
+			return { status: response.status, html: await response.text() }
+		}
+		try {
+			const portal = await get('writing/portal')
+			assert.equal(portal.status, 200, portal.html)
+			assert.ok(portal.html.includes('href="/writing/new-name"'), portal.html)
+			// Drafts are previewed, and the fixture's filter lets all through.
+			assert.equal((await get('about')).status, 200)
+			assert.equal((await get('writing/zh')).status, 200)
+			assert.equal((await get('writing/renamed')).status, 404)
+
+			await fs.writeFile(
+				path.join(content, 'writing', 'fresh.org'),
+				'#+title: Fresh\n\njust written\n'
+			)
+			let fresh = await get('writing/fresh')
+			for (let i = 0; i < 50 && !fresh.html.includes('just written'); i++) {
+				await new Promise((resolve) => setTimeout(resolve, 100))
+				fresh = await get('writing/fresh')
+			}
+			assert.ok(fresh.html.includes('just written'), fresh.html)
+			assert.ok(
+				(await get()).html.includes('<a href="/writing/fresh">Fresh</a>')
+			)
 		} finally {
 			await server.close()
 			await fs.rm(base, { recursive: true, force: true })
