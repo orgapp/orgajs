@@ -427,6 +427,42 @@ describe('site route map', () => {
 		}
 	})
 
+	test('lists a file in a collection as the page its route made', async () => {
+		const fixture = await writeRouteMapFixture()
+		try {
+			const provider = createCustomSiteProvider({
+				siteDef: defineSite({
+					pages: {
+						// Featured at the front, before the route that lists it.
+						'/': { view: 'Home.tsx', org: 'writing/portal/index.org' },
+						'/writing/{slug}': {
+							org: 'writing/**/*.org',
+							collection: 'writing',
+							extend: () => ({ listed: true })
+						}
+					}
+				}),
+				siteDir: fixture.site,
+				contentDir: fixture.content
+			})
+			const { collections = {} } = await provider.resolve()
+			assert.deepEqual(
+				collections.writing.map((e) => [e.slug, e.extra]),
+				[
+					['/writing/portal', { listed: true }],
+					['/writing/new-name', { listed: true }],
+					['/writing/zh', { listed: true }]
+				]
+			)
+			// Links go to the first route the file is at.
+			const intro = path.join(await fs.realpath(fixture.content), 'intro.org')
+			const link = provider.resolveLinkSync?.bind(provider)
+			assert.equal(link?.(intro, 'writing/portal/index.org'), '/')
+		} finally {
+			await fs.rm(fixture.base, { recursive: true, force: true })
+		}
+	})
+
 	test('rejects route maps that cannot be what was meant', async () => {
 		const fixture = await writeRouteMapFixture()
 		/**

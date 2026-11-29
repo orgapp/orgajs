@@ -612,6 +612,8 @@ export function createCustomSiteProvider({
 		const routeByFile = new Map()
 		/** @type {Map<string, import('./files.js').ContentEntry>} */
 		const entryByFile = new Map()
+		/** @type {Map<OrgDoc, import('./files.js').ContentEntry>} */
+		const entryByDoc = new Map()
 
 		/**
 		 * @param {string} route
@@ -651,8 +653,11 @@ export function createCustomSiteProvider({
 				extra: page.org?.extra ?? {}
 			}
 			entries.push(entry)
-			// A file rendered at several routes is linked at, and listed in
-			// collections as, the first declared.
+			// A file at several routes is linked at the first declared. A
+			// collection lists a file as the page made from the same scan of it.
+			if (page.org && !entryByDoc.has(page.org)) {
+				entryByDoc.set(page.org, entry)
+			}
 			if (page.org && !routeByFile.has(page.org.filePath)) {
 				routeByFile.set(page.org.filePath, slug)
 				entryByFile.set(page.org.filePath, entry)
@@ -669,7 +674,7 @@ export function createCustomSiteProvider({
 		const collections = {}
 		for (const [name, docs] of Object.entries(routes.collections ?? {})) {
 			collections[name] = docs.map((doc) => {
-				const entry = entryByFile.get(doc.filePath)
+				const entry = entryByDoc.get(doc) ?? entryByFile.get(doc.filePath)
 				if (!entry) {
 					throw new Error(
 						`orga-build: collection "${name}" lists ${doc.filePath}, which no page renders. Add a page with it as \`org\`, or leave it out.`
