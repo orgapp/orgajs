@@ -384,6 +384,9 @@ importers:
       globby:
         specifier: ^14.1.0
         version: 14.1.0
+      orga:
+        specifier: workspace:*
+        version: link:../orga
       react:
         specifier: ^19.0.0
         version: 19.0.0
@@ -415,9 +418,6 @@ importers:
       '@types/react-dom':
         specifier: ^19.0.3
         version: 19.0.3(@types/react@19.0.8)
-      orga:
-        specifier: workspace:*
-        version: link:../orga
 
   packages/orgx:
     dependencies:
