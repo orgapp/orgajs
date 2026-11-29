@@ -302,6 +302,103 @@ export function GET() {
 }
 
 /**
+ * A site defined by its `pages` and `endpoints` maps alone, apart from its
+ * content, in a fresh temporary folder. `intro.org` is at `/` and at
+ * `/writing`; the files under `writing/` at `/writing/{slug}`, the `writing`
+ * collection, less a `#+lang: zh` file unless drafts are on; each project
+ * folder's `index.org` at `/projects/{slug}` and its other files at
+ * `/{path}`; `about.org` is a draft; `/list` is a view alone and
+ * `/feed.json` an endpoint.
+ */
+export async function writeRouteMapFixture() {
+	const base = await fs.mkdtemp(path.join(os.tmpdir(), 'orga-build-map-'))
+	const content = path.join(base, 'content')
+	const site = path.join(base, 'site')
+	/** @type {Record<string, string>} */
+	const files = {
+		'content/intro.org':
+			'#+title: Intro\n\nhello, [[file:writing/portal/index.org][portal]]\n',
+		'content/about.org': '#+title: About\n#+draft: t\n\nnot yet\n',
+		'content/writing/portal/index.org':
+			'#+title: Portal\n\n[[file:../../projects/redline/privacy.org][privacy]] and [[file:../../intro.org][intro]] and [[file:../renamed.org][renamed]]\n',
+		'content/writing/renamed.org':
+			'#+title: Renamed\n#+slug: new-name\n\nmoved\n',
+		'content/writing/zh.org': '#+title: Chinese\n#+lang: zh\n\nni hao\n',
+		'content/writing/wip.org': '#+title: Wip\n#+draft: t\n\nsoon\n',
+		'content/projects/redline/index.org': '#+title: Redline\n\na project\n',
+		'content/projects/redline/privacy.org':
+			'#+title: Privacy\n\nnothing kept\n',
+		'site/index.html':
+			'<!doctype html><html><head><title>%orga.title%</title></head><body><div id="root"></div></body></html>',
+		'site/orga.site.ts': `import { defineSite } from 'orga-build'
+
+export default defineSite({
+	views: { home: 'views/Home.tsx', page: 'views/Page.tsx' },
+	pages: {
+		'/': { view: 'home', org: 'intro.org', data: { title: 'Home' } },
+		'/writing': { view: 'home', org: 'intro.org' },
+		'/about': { view: 'page', org: 'about.org' },
+		'/list': { view: 'home', data: { title: 'List' } },
+		'/writing/{slug}': {
+			view: 'page',
+			org: 'writing/**/*.org',
+			collection: 'writing',
+			extend: (doc) => ({ words: doc.source.split(/\\s+/).filter(Boolean).length }),
+			filter: (doc, ctx) => ctx.drafts || doc.data.lang !== 'zh'
+		},
+		'/projects/{slug}': { view: 'page', org: 'projects/*/index.org', collection: 'projects' },
+		'/{path}': { view: 'page', org: 'projects/*/*.org', exclude: ['**/index.org'] }
+	},
+	endpoints: { '/feed.json': 'feed.json.ts' }
+})
+`,
+		'site/views/Home.tsx': `import { getCollection } from 'orga-build:content'
+
+export default function Home({ title, children }) {
+	return (
+		<main data-view="home">
+			<h1>{title}</h1>
+			{children}
+			<ul>
+				{getCollection('writing').map((e) => (
+					<li key={e.slug}>
+						<a href={e.slug}>{String(e.data.title)}</a> <i>{String(e.extra.words)}</i>
+					</li>
+				))}
+			</ul>
+		</main>
+	)
+}
+`,
+		'site/views/Page.tsx': `export default function Page({ title, slug, children }) {
+	return (
+		<article data-view="page" data-slug={slug}>
+			<h1>{title}</h1>
+			{children}
+		</article>
+	)
+}
+`,
+		'site/feed.json.ts': `import { getCollection } from 'orga-build:content'
+
+export function GET() {
+	return new Response(
+		JSON.stringify({
+			writing: getCollection('writing').map((e) => e.slug),
+			projects: getCollection('projects').map((e) => e.slug)
+		})
+	)
+}
+`
+	}
+	for (const [file, data] of Object.entries(files)) {
+		await fs.mkdir(path.dirname(path.join(base, file)), { recursive: true })
+		await fs.writeFile(path.join(base, file), data)
+	}
+	return { base, content, site }
+}
+
+/**
  * A page whose headings carry markup, a TODO keyword, priority and tags, a
  * `CUSTOM_ID` and a repeated title, and a layout printing its `headings`.
  */

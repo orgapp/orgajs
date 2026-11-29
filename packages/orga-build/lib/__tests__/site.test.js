@@ -1,5 +1,6 @@
 import assert from 'node:assert'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +12,7 @@ import {
 	listFiles,
 	MountedProvider,
 	quiet,
+	writeRouteMapFixture,
 	writeSiteFixture
 } from './fixtures.js'
 
@@ -268,6 +270,272 @@ describe('site provider', () => {
 			await assert.rejects(
 				provider.resolve(),
 				/collection "notes" lists .*alpha\.org, which no page renders/
+			)
+		} finally {
+			await fs.rm(base, { recursive: true, force: true })
+		}
+	})
+})
+
+describe('site route map', () => {
+	/**
+	 * The provider of the route map fixture's site, loaded from its
+	 * `orga.site.ts`.
+	 * @param {{ content: string, site: string }} folders
+	 * @param {boolean} [drafts]
+	 */
+	async function load({ content, site }, drafts = false) {
+		const { siteDef } = await loadSiteDefinition(site, 'build')
+		return createCustomSiteProvider({
+			siteDef,
+			siteDir: site,
+			contentDir: content,
+			drafts
+		})
+	}
+
+	test('makes a page for each file of a route with a placeholder', async () => {
+		const fixture = await writeRouteMapFixture()
+		const { base, content } = fixture
+		try {
+			const provider = await load(fixture)
+			const { pages, endpoints, collections = {} } = await provider.resolve()
+			// As declared; a draft and a filtered file have no page.
+			assert.deepEqual(Object.keys(pages), [
+				'/',
+				'/writing',
+				'/list',
+				'/writing/portal',
+				'/writing/new-name',
+				'/projects/redline',
+				'/projects/redline/privacy'
+			])
+			assert.deepEqual(Object.keys(endpoints), ['/feed.json'])
+			assert.deepEqual(
+				collections.writing.map((e) => [e.slug, e.extra?.words]),
+				[
+					['/writing/portal', 7],
+					['/writing/new-name', 5]
+				]
+			)
+			assert.deepEqual(
+				collections.projects.map((e) => e.slug),
+				['/projects/redline']
+			)
+			assert.equal(pages['/'].data.title, 'Home')
+			assert.equal(pages['/writing'].data.title, 'Intro')
+			// A file at two routes is linked at the first.
+			const portal = path.join(content, 'writing/portal/index.org')
+			const link = provider.resolveLinkSync?.bind(provider)
+			assert.equal(link?.(await fs.realpath(portal), '../../intro.org'), '/')
+
+			// In dev, drafts have pages, and the filter reads `ctx.drafts`.
+			const drafts = await (await load(fixture, true)).resolve()
+			assert.deepEqual(
+				Object.keys(drafts.pages).filter((route) => !(route in pages)),
+				['/about', '/writing/wip', '/writing/zh']
+			)
+		} finally {
+			await fs.rm(base, { recursive: true, force: true })
+		}
+	})
+
+	test('builds a site of route maps alone', async () => {
+		const fixture = await writeRouteMapFixture()
+		const { base, content, site } = fixture
+		const out = path.join(base, 'out')
+		try {
+			await build(
+				{
+					root: content,
+					outDir: out,
+					cacheDir: path.join(base, 'cache'),
+					provider: await load(fixture),
+					vitePlugins: [quiet],
+					containerClass: []
+				},
+				site
+			)
+			/** @param {string} page */
+			const read = (page) => fs.readFile(path.join(out, page), 'utf-8')
+			const home = await read('index.html')
+			assert.ok(home.includes('<title>Home</title>'), home)
+			assert.ok(home.includes('href="/writing/portal"'), home)
+			assert.ok(home.includes('<a href="/writing/new-name">Renamed</a>'), home)
+			assert.ok(!home.includes('Chinese') && !home.includes('Wip'), home)
+			// Links between files follow the routes, not the folders.
+			const portal = await read('writing/portal/index.html')
+			assert.ok(portal.includes('data-slug="/writing/portal"'), portal)
+			assert.ok(portal.includes('href="/projects/redline/privacy"'), portal)
+			assert.ok(portal.includes('href="/"'), portal)
+			assert.ok(portal.includes('href="/writing/new-name"'), portal)
+			assert.ok(
+				(await read('projects/redline/privacy/index.html')).includes(
+					'nothing kept'
+				)
+			)
+			assert.ok((await read('list/index.html')).includes('<title>List</title>'))
+			assert.deepEqual(JSON.parse(await read('feed.json')), {
+				writing: ['/writing/portal', '/writing/new-name'],
+				projects: ['/projects/redline']
+			})
+			await assert.rejects(fs.access(path.join(out, 'about')))
+			await assert.rejects(fs.access(path.join(out, 'writing/renamed')))
+			await assert.rejects(fs.access(path.join(out, 'writing/zh')))
+		} finally {
+			await fs.rm(base, { recursive: true, force: true })
+		}
+	})
+
+	test('adds what resolve() returns after the maps', async () => {
+		const fixture = await writeRouteMapFixture()
+		try {
+			const provider = createCustomSiteProvider({
+				siteDef: defineSite({
+					pages: {
+						'/projects/{slug}': {
+							org: 'projects/*/index.org',
+							collection: 'all'
+						}
+					},
+					async resolve(ctx) {
+						const notes = await ctx.scan('writing/renamed.org')
+						return {
+							pages: [
+								{ route: '/tags/moved', view: 'Tag.tsx' },
+								...notes.map((org) => ({ route: `/n/${org.slug}`, org }))
+							],
+							collections: { all: notes }
+						}
+					}
+				}),
+				siteDir: fixture.site,
+				contentDir: fixture.content
+			})
+			const { pages, collections = {} } = await provider.resolve()
+			assert.deepEqual(Object.keys(pages), [
+				'/projects/redline',
+				'/tags/moved',
+				'/n/renamed'
+			])
+			assert.deepEqual(
+				collections.all.map((e) => e.slug),
+				['/projects/redline', '/n/renamed']
+			)
+		} finally {
+			await fs.rm(fixture.base, { recursive: true, force: true })
+		}
+	})
+
+	test('rejects route maps that cannot be what was meant', async () => {
+		const fixture = await writeRouteMapFixture()
+		/**
+		 * @param {import('../site.js').SiteDefinition} siteDef
+		 * @param {RegExp} message
+		 */
+		const rejects = (siteDef, message) =>
+			assert.rejects(
+				createCustomSiteProvider({
+					siteDef,
+					siteDir: fixture.site,
+					contentDir: fixture.content
+				}).resolve(),
+				message
+			)
+		try {
+			await rejects(
+				{ pages: { '/{year}/{slug}': { org: 'writing/*.org' } } },
+				/unknown placeholder "\{year\}" in route "\/\{year\}\/\{slug\}"/
+			)
+			await rejects(
+				{ pages: { '/writing/{slug}': { view: 'page' } } },
+				/route "\/writing\/\{slug\}" has a placeholder, so it needs `org`/
+			)
+			await rejects(
+				{ pages: { '/about': { org: 'missing.org' } } },
+				/route "\/about" names missing\.org, which is not in /
+			)
+			await rejects(
+				{ pages: { '/about': { org: 'intro.org', collection: 'pages' } } },
+				/route "\/about" is one page, of at most one file: `collection` needs/
+			)
+			await rejects(
+				{ pages: { '/about': { org: ['intro.org', 'about.org'] } } },
+				/route "\/about" is one page, of at most one file: `org: \[\.\.\.\]` needs/
+			)
+			// A page and a file's page at one URL.
+			await rejects(
+				{
+					pages: {
+						'/writing/portal': { view: 'Home.tsx' },
+						'/writing/{slug}': { org: 'writing/**/*.org' }
+					}
+				},
+				/Route conflict detected for "\/writing\/portal"/
+			)
+		} finally {
+			await fs.rm(fixture.base, { recursive: true, force: true })
+		}
+	})
+
+	test('defineSite types a route by its key and a view by its name', () => {
+		const views = { home: 'Home.tsx', post: 'Post.tsx' }
+		// What should pass does.
+		defineSite({
+			views,
+			pages: {
+				'/': { view: 'home', org: 'intro.org', data: { title: 'Home' } },
+				'/plain': { view: 'plain' },
+				'/writing/{slug}': {
+					view: 'post',
+					org: ['writing/*.org', 'notes/*.org'],
+					collection: 'writing',
+					filter: (doc, ctx) => ctx.drafts || doc.data.lang !== 'zh'
+				},
+				'/{path}': { org: 'pages/**/*.org' }
+			},
+			endpoints: { '/rss.xml': 'rss.xml.ts' }
+		})
+		// With no `views`, a view is a module of the site.
+		defineSite({ pages: { '/': { view: 'views/Home.tsx' } } })
+		defineSite({
+			views,
+			pages: {
+				// @ts-expect-error a view that was never defined
+				'/a': { view: 'posst' },
+				// @ts-expect-error a misspelt field
+				'/b': { veiw: 'home' },
+				// @ts-expect-error a placeholder with no files to fill it
+				'/c/{slug}': { view: 'post' },
+				// @ts-expect-error a collection of one page
+				'/d': { view: 'home', collection: 'things' },
+				// @ts-expect-error several files for one page
+				'/e': { org: ['a.org', 'b.org'] },
+				// @ts-expect-error a placeholder that is not {slug} or {path}
+				'/f/{year}': { org: 'f/*.org' },
+				// @ts-expect-error a route that does not start with /
+				g: { view: 'home' },
+				'/h/{slug}': {
+					org: 'h/*.org',
+					// @ts-expect-error a field a file does not have
+					filter: (doc) => doc.nope === 1
+				}
+			},
+			// @ts-expect-error an endpoint that does not start with /
+			endpoints: { 'rss.xml': 'rss.xml.ts' }
+		})
+	})
+
+	test('needs pages or resolve in a site definition', async () => {
+		const base = await fs.mkdtemp(path.join(os.tmpdir(), 'orga-build-empty-'))
+		try {
+			await fs.writeFile(
+				path.join(base, 'orga.site.js'),
+				'export default { views: {} }\n'
+			)
+			await assert.rejects(
+				loadSiteDefinition(base),
+				/must default-export defineSite\(\{ pages: \{ \.\.\. \} \}\)/
 			)
 		} finally {
 			await fs.rm(base, { recursive: true, force: true })
